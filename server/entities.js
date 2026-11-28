@@ -4,7 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { normalizeEntity, entityKey } from "../shared/agent-autofill.js";
+import { normalizeEntity, entityKey } from "../shared/agent-autofill.ts";
 
 const MAX_ENTITIES = 500;
 

@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDat, getJsonSchema } from "../shared/converter.js";
+import { buildDat, getJsonSchema } from "../shared/converter.ts";
 import {
   MAPPING_PROFILES,
   SQL_JSON_FORMS,
   parseSqlJson,
   toSource
-} from "../shared/source-adapters.js";
+} from "../shared/source-adapters.ts";
 
 // Fictitious 1601FQ SQL result row with every field the schema requires.
 function detail(overrides = {}) {

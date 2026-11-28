@@ -1,7 +1,7 @@
 // Conversion History screen (Milestones Phase 8.2). Read-only: records can be
 // filtered, inspected, verified against a DAT file and exported, never edited.
 import { DatAuth } from "./auth-client.js";
-import * as DatUiHelpers from "../shared/ui-helpers.js";
+import * as DatUiHelpers from "../shared/ui-helpers.ts";
 
 // Runs once at load. Without the history view there is nothing to wire up and
 // refresh() does nothing (the old global was simply left undefined).

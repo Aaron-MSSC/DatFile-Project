@@ -10,8 +10,8 @@ import {
   toCsv,
   datFileFacts,
   sapDocumentListText
-} from "../shared/ui-helpers.js";
-import { buildDat } from "../shared/converter.js";
+} from "../shared/ui-helpers.ts";
+import { buildDat } from "../shared/converter.ts";
 
 test("parseConverterErrors splits general and row-level errors without dropping any", () => {
   const parsed = parseConverterErrors([

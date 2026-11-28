@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { buildDat, LEDGER_COLUMNS, REPORTS } from "../shared/converter.js";
+import { buildDat, LEDGER_COLUMNS, REPORTS } from "../shared/converter.ts";
 
 const fixtureDir = path.join(import.meta.dirname, "golden", "fixtures");
 const expectedDir = path.join(import.meta.dirname, "golden", "expected");

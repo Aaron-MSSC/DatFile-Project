@@ -6,7 +6,7 @@
  * and calls the integration service over HTTPS. Credentials come only from
  * environment variables; secrets and taxpayer data are never logged.
  */
-import { pullPlan } from "../shared/sap-withholding.js";
+import { pullPlan } from "../shared/sap-withholding.ts";
 
 const DEFAULT_SCOPE = "documents.read";
 const REQUEST_TIMEOUT_MS = 60000;

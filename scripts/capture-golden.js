@@ -2,7 +2,7 @@
 // Refuses to overwrite an existing .dat unless run with --update.
 import fs from "node:fs";
 import path from "node:path";
-import { buildDat } from "../shared/converter.js";
+import { buildDat } from "../shared/converter.ts";
 
 const update = process.argv.includes("--update");
 const fixtureDir = path.join(import.meta.dirname, "..", "test", "golden", "fixtures");

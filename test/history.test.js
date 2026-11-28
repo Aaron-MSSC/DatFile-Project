@@ -8,8 +8,8 @@ import { createConversionHistoryStore, HistoryError } from "../server/history.js
 import { createAuthStore } from "../server/auth.js";
 import { createAuditStore } from "../server/audit.js";
 import { createServer } from "../server/server.js";
-import { buildDat } from "../shared/converter.js";
-import { datFileFacts } from "../shared/ui-helpers.js";
+import { buildDat } from "../shared/converter.ts";
+import { datFileFacts } from "../shared/ui-helpers.ts";
 
 const AGENT = { tin: "987654321", branch: "3333", rdo: "143", name: "CONDE CRISTINA MONDELO" };
 const PAYEE_TIN = "123456789";

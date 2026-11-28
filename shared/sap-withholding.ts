@@ -1,4 +1,100 @@
-import * as DatConverter from "./converter.js";
+import * as DatConverter from "./converter.ts";
+import type { BuildDatResult } from "./types.ts";
+
+type PullReport = { direction: string; periodicity: string; sources: string[] };
+
+type SapMappingProfile = { id: string; reportType: string; status: string; reason: string };
+
+type PullPlanFailure = { errors: string[] };
+type PullPlanOk = {
+  errors: string[];
+  reportType: string | undefined;
+  period: unknown;
+  direction: string;
+  periodicity: string;
+  sources: string[];
+  from: string;
+  to: string;
+};
+
+// SAP payload shapes, as wrapped by POST /api/connectors/sap/pull. Values are
+// external data, so leaf fields stay unknown and go through text()/toCents().
+type SapIdentity = { objectType?: string; docEntry?: unknown; docNum?: unknown };
+type SapLine = { LineNum?: unknown; WTCode?: unknown; Category?: unknown; TaxableAmount?: unknown; WTAmount?: unknown; Rate?: unknown };
+type SapDocumentBody = {
+  DocNum?: unknown;
+  DocDate?: unknown;
+  CardCode?: unknown;
+  CardName?: unknown;
+  FederalTaxID?: unknown;
+  Cancelled?: unknown;
+  WTAmount?: unknown;
+  WithholdingTaxDataCollection?: SapLine[];
+};
+type SapItem = { sourceIdentity?: SapIdentity; document?: SapDocumentBody; sourceHash?: string };
+type SapListing = { source: string; from?: string; to?: string; documents?: SapItem[] };
+type SapCode = { WTCode?: unknown; OfficialCode?: unknown; WTName?: unknown };
+type SapPull = { reportType?: string; period?: unknown; listings: SapListing[]; codes?: SapCode[] };
+
+type LineRow = { atc: string; rate: number | null; income: number | null; withheld: number | null; nature: string };
+type CheckedLineRow = { atc: string; rate: number; income: number; withheld: number; nature: string };
+
+type PayeeGroup = {
+  tin: string;
+  branch: string;
+  atc: string;
+  rate: number;
+  names: Set<string>;
+  natures: Set<string>;
+  income: number;
+  withheld: number;
+  lastDate: string;
+  documents: Set<string>;
+};
+
+type SapDocumentSummary = {
+  key: string;
+  label: string;
+  source: string;
+  objectType: string;
+  docEntry: unknown;
+  docNum: unknown;
+  docDate: string;
+  cardCode: string;
+  cardName: string;
+  tin: string;
+  withheld: string;
+  sourceHash: string;
+  included: boolean;
+  issues: string[];
+};
+
+type SapReconciliation = {
+  includedDocuments: number;
+  excludedDocuments: number;
+  withholdingLines: number;
+  detailRows: number;
+  totalIncome: string;
+  totalWithheld: string;
+  rowIncome: string;
+  rowWithheld: string;
+  /** Set right after the object is built. */
+  matches?: boolean;
+};
+
+type SapSource = {
+  headers: string[];
+  rows: string[][];
+  rowNumbers: number[];
+  metadata: Record<string, never>;
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  profile: SapMappingProfile | null;
+  documents: SapDocumentSummary[];
+  groups: { rowNumber: number; label: string; documents: string[] }[];
+  reconciliation: SapReconciliation | null;
+};
 
   /*
    * SAP Business One withholding-tax pull -> canonical buildDat source.
@@ -12,7 +108,7 @@ import * as DatConverter from "./converter.js";
    */
 
   // Which SAP documents feed which DAT report, and over what period.
-  const PULL_REPORTS = {
+  const PULL_REPORTS: Record<string, PullReport> = {
     "1601EQ": {
       direction: "purchase",
       periodicity: "quarter",
@@ -32,7 +128,7 @@ import * as DatConverter from "./converter.js";
 
   const CREDIT_SOURCES = new Set(["purchase-credit-memos", "sales-credit-memos"]);
 
-  const OBJECT_LABELS = {
+  const OBJECT_LABELS: Record<string, string> = {
     PurchaseInvoice: "AP Invoice",
     PurchaseCreditMemo: "AP Credit Memo",
     Invoice: "AR Invoice",
@@ -44,7 +140,7 @@ import * as DatConverter from "./converter.js";
    * is refused until an approved mapping document changes the status; preview
    * and document review still work.
    */
-  const MAPPING_PROFILES = [
+  const MAPPING_PROFILES: SapMappingProfile[] = [
     {
       id: "SAPB1-WTAX-to-1601EQ",
       reportType: "1601EQ",
@@ -67,15 +163,15 @@ import * as DatConverter from "./converter.js";
 
   const MAX_ISSUES_PER_DOCUMENT = 10;
 
-  function text(value) {
+  function text(value: unknown): string {
     return value === null || value === undefined ? "" : String(value).trim();
   }
 
-  function pad(value) {
+  function pad(value: number): string {
     return String(value).padStart(2, "0");
   }
 
-  function lastDay(year, month) {
+  function lastDay(year: number, month: number): number {
     return new Date(Date.UTC(year, month, 0)).getUTCDate();
   }
 
@@ -84,8 +180,9 @@ import * as DatConverter from "./converter.js";
    * Quarters follow the calendar year; a different fiscal calendar is not
    * supported yet and must be confirmed.
    */
-  function pullPlan(reportType, period) {
-    const report = PULL_REPORTS[reportType];
+  function pullPlan(reportType: string | undefined, period: unknown): PullPlanFailure | PullPlanOk {
+    // Cast: an undefined key reads PULL_REPORTS["undefined"] (no report), exactly as in JS.
+    const report = PULL_REPORTS[reportType as string];
     if (!report) {
       return {
         errors: [`SAP pulls are not available for ${reportType || "this report"}. Supported: ${Object.keys(PULL_REPORTS).join(", ")}.`]
@@ -112,38 +209,39 @@ import * as DatConverter from "./converter.js";
     };
   }
 
-  function findProfile(reportType, profiles = MAPPING_PROFILES) {
+  function findProfile(reportType: string | undefined, profiles: SapMappingProfile[] = MAPPING_PROFILES): SapMappingProfile | null {
     return profiles.find((profile) => profile.reportType === reportType) || null;
   }
 
-  function documentKey(item) {
-    const identity = item?.sourceIdentity || {};
+  function documentKey(item: SapItem | null | undefined): string {
+    const identity: SapIdentity = item?.sourceIdentity || {};
     return `${identity.objectType}:${identity.docEntry}`;
   }
 
-  function documentLabel(item) {
-    const identity = item?.sourceIdentity || {};
-    const label = OBJECT_LABELS[identity.objectType] || identity.objectType || "Document";
+  function documentLabel(item: SapItem | null | undefined): string {
+    const identity: SapIdentity = item?.sourceIdentity || {};
+    // Cast: an undefined objectType reads OBJECT_LABELS["undefined"] (no label), exactly as in JS.
+    const label = OBJECT_LABELS[identity.objectType as string] || identity.objectType || "Document";
     const docNum = identity.docNum ?? item?.document?.DocNum;
     return `${label} ${docNum ?? "?"} (DocEntry ${identity.docEntry})`;
   }
 
   // Exact cents for a decimal SAP amount, or null when it is not numeric.
-  function toCents(value) {
+  function toCents(value: unknown): number | null {
     if (value === null || value === undefined || value === "") return null;
     const number = typeof value === "number" ? value : Number(value);
     if (!Number.isFinite(number)) return null;
     return Math.sign(number) * Math.round((Math.abs(number) + Number.EPSILON) * 100);
   }
 
-  function formatCents(cents) {
+  function formatCents(cents: number): string {
     const sign = cents < 0 ? "-" : "";
     const absolute = Math.abs(cents);
     return `${sign}${Math.floor(absolute / 100)}.${pad(absolute % 100)}`;
   }
 
-  function codeIndex(codes) {
-    const index = new Map();
+  function codeIndex(codes: SapCode[] | undefined): Map<string, SapCode> {
+    const index = new Map<string, SapCode>();
     for (const code of Array.isArray(codes) ? codes : []) {
       const key = text(code?.WTCode);
       if (key) index.set(key, code);
@@ -158,13 +256,16 @@ import * as DatConverter from "./converter.js";
    * @param {string} options.reportType  selected DAT report
    * @param {Iterable<string>} [options.excluded]  documentKey() values the operator excluded
    */
-  function toSource(pull, { reportType, excluded = [], profiles = MAPPING_PROFILES } = {}) {
-    const errors = [];
-    const warnings = [];
-    const notes = [];
+  function toSource(
+    pull: SapPull | null | undefined,
+    { reportType, excluded = [], profiles = MAPPING_PROFILES }: { reportType?: string; excluded?: Iterable<string>; profiles?: SapMappingProfile[] } = {}
+  ): SapSource {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const notes: string[] = [];
     const excludedKeys = new Set(excluded);
-    const documents = [];
-    const result = (extra = {}) => ({
+    const documents: SapDocumentSummary[] = [];
+    const result = (extra: Partial<SapSource> = {}): SapSource => ({
       headers: [],
       rows: [],
       rowNumbers: [],
@@ -189,7 +290,8 @@ import * as DatConverter from "./converter.js";
     }
 
     const plan = pullPlan(reportType, pull.period);
-    if (plan.errors.length) {
+    // Type narrowing only: pullPlan's failure results always carry an error.
+    if (plan.errors.length || !("from" in plan)) {
       errors.push(...plan.errors);
       return result();
     }
@@ -218,18 +320,18 @@ import * as DatConverter from "./converter.js";
     }
 
     const codes = codeIndex(pull.codes);
-    const groups = new Map();
+    const groups = new Map<string, PayeeGroup>();
     const totals = { lineIncome: 0, lineWithheld: 0, lines: 0, includedDocuments: 0 };
 
     for (const listing of pull.listings) {
       const sign = CREDIT_SOURCES.has(listing.source) ? -1 : 1;
       for (const item of Array.isArray(listing.documents) ? listing.documents : []) {
-        const doc = item?.document || {};
+        const doc: SapDocumentBody = item?.document || {};
         const key = documentKey(item);
         const label = documentLabel(item);
         const included = !excludedKeys.has(key);
-        const issues = [];
-        const issue = (message) => {
+        const issues: string[] = [];
+        const issue = (message: string) => {
           if (issues.length < MAX_ISSUES_PER_DOCUMENT) issues.push(message);
         };
 
@@ -255,7 +357,7 @@ import * as DatConverter from "./converter.js";
 
         let docWithheld = 0;
         let lineWithheldKnown = true;
-        const lineRows = [];
+        const lineRows: LineRow[] = [];
         lines.forEach((line, lineIndex) => {
           const at = `withholding line ${line?.LineNum ?? lineIndex}`;
           const wtCode = text(line?.WTCode);
@@ -313,13 +415,16 @@ import * as DatConverter from "./converter.js";
         });
 
         if (!included) continue;
-        if (issues.length) {
+        // A null tinParts always raised an issue above, so the null check only narrows the type.
+        if (issues.length || !tinParts) {
           for (const message of issues) errors.push(`${label} ${message}`);
           continue;
         }
 
         totals.includedDocuments += 1;
-        for (const line of lineRows) {
+        // Cast: every null rate/income/withheld raised an issue above, and
+        // documents with issues continued before reaching this loop.
+        for (const line of lineRows as CheckedLineRow[]) {
           const groupKey = [tinParts.tin, tinParts.branch, line.atc, line.rate].join("|");
           let group = groups.get(groupKey);
           if (!group) {
@@ -351,9 +456,9 @@ import * as DatConverter from "./converter.js";
     }
 
     const headers = [...DatConverter.CANONICAL_HEADERS.map(([, heading]) => heading), "Reporting Month"];
-    const rows = [];
-    const rowNumbers = [];
-    const groupList = [];
+    const rows: string[][] = [];
+    const rowNumbers: number[] = [];
+    const groupList: SapSource["groups"] = [];
     let rowIncome = 0;
     let rowWithheld = 0;
 
@@ -374,7 +479,7 @@ import * as DatConverter from "./converter.js";
 
       const rowNumber = rows.length + 1;
       const [year, month] = group.lastDate.split("-");
-      const canonical = {
+      const canonical: Record<string, string | undefined> = {
         tin: group.tin,
         branch: group.branch,
         registeredName: [...group.names][0],
@@ -400,7 +505,7 @@ import * as DatConverter from "./converter.js";
       errors.push("Every SAP document was excluded. Include at least one document.");
     }
 
-    const reconciliation = {
+    const reconciliation: SapReconciliation = {
       includedDocuments: totals.includedDocuments,
       excludedDocuments: documents.filter((item) => !item.included).length,
       withholdingLines: totals.lines,
@@ -434,10 +539,14 @@ import * as DatConverter from "./converter.js";
    * one detail record per consolidated row and the same control totals.
    * @returns {string[]} discrepancies (empty when reconciled)
    */
-  function reconcileDat(adapted, datResult) {
-    const problems = [];
+  function reconcileDat(
+    adapted: Pick<SapSource, "rows" | "reconciliation"> | null | undefined,
+    datResult: BuildDatResult | null | undefined
+  ): string[] {
+    const problems: string[] = [];
     const expected = adapted?.reconciliation;
-    if (!expected || !datResult || datResult.errors?.length) {
+    // !adapted only narrows the type: expected is set only when adapted is.
+    if (!expected || !adapted || !datResult || datResult.errors?.length) {
       return ["The DAT output could not be reconciled with the SAP documents."];
     }
     if (datResult.detailCount !== adapted.rows.length) {

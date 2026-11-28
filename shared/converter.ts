@@ -1,6 +1,43 @@
-import { BIR_ATC_REFERENCE } from "./atc-reference.js";
+import { BIR_ATC_REFERENCE } from "./atc-reference.ts";
+import type { BuildDatInput, BuildDatResult, Cell, ReportDefinition } from "./types.ts";
 
-  const REPORTS = {
+/** Selected reporting period as returned by parsePeriod. */
+type SelectedPeriod = { formatted: string; filename: string };
+
+/** Merged cell range as produced by SheetJS ("!merges"), relative to the matrix. */
+type MergeRange = { s: { r: number; c: number }; e: { r: number; c: number } };
+
+type ReportLayoutMetadata = {
+  agentTin?: string;
+  agentBranch?: string;
+  agentRdo?: string;
+  agentName?: string;
+  reportTitle?: string;
+};
+
+type ReportLayoutReconciliation = {
+  method: string;
+  reportIncome: string;
+  reportWithheld: string;
+  detailIncome: string;
+  detailWithheld: string;
+  matches: boolean;
+};
+
+type ReportLayoutResult = {
+  headers: string[];
+  rows: Cell[][];
+  rowNumbers: number[];
+  metadata: ReportLayoutMetadata;
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  reconciliation: ReportLayoutReconciliation | null;
+};
+
+type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: number };
+
+  const REPORTS: Record<string, ReportDefinition> = {
     "1600VT": {
       title: "Monthly Alphalist of Payees (MAP)",
       headerType: "HMAP",
@@ -45,7 +82,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     }
   };
 
-  const JSON_SCHEMAS = {
+  const JSON_SCHEMAS: Record<string, { nodePath: string; browserPath: string }> = {
     "0619F": {
       nodePath: "./Documentation/SQL_to_JSON/0619F.schema.json",
       browserPath: "/schemas/0619F.schema.json"
@@ -85,12 +122,15 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     rate: ["taxrate", "rateoftax", "ewtrate"],
     withheld: ["taxamount", "actualamtwithheld", "amountwithheld", "amountoftaxwithheld", "taxamou"],
     reportingMonth: ["reportingmonth", "returnperiod", "taxablemonth"]
-  };
+  } satisfies Record<string, string[]>;
+
+  /** Canonical alphalist field keys (keys of COLUMNS). */
+  type AlphalistField = keyof typeof COLUMNS;
 
   const ATC_REFERENCE = BIR_ATC_REFERENCE;
   const VALID_ATC_CODES = new Set(ATC_REFERENCE.map((entry) => entry.code));
 
-  const REQUIRED_COLUMNS = [
+  const REQUIRED_COLUMNS: [AlphalistField, string][] = [
     ["tin", "Vendor TIN"],
     ["branch", "Branch Code"],
     ["registeredName", "Company Name"],
@@ -103,7 +143,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     ["withheld", "Tax Amount"]
   ];
 
-  const LEDGER_COLUMNS = {
+  const LEDGER_COLUMNS: Record<string, Record<string, string[]>> = {
     AT: {
       datetime: ["dtime", "datetime", "generateddatetime", "dateandtime", "timestamp"],
       userCode: ["usercode", "userid", "userlogin"],
@@ -275,7 +315,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     }
   };
 
-  const REPORT_COLUMNS = {
+  const REPORT_COLUMNS: Record<string, string[]> = {
     "1600VT": REQUIRED_COLUMNS.map(([field]) => field),
     "1601EQ": REQUIRED_COLUMNS.map(([field]) => field),
     "2550M": REQUIRED_COLUMNS.map(([field]) => field),
@@ -295,7 +335,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     SJ: ["date", "tin", "name", "grossAmount", "net"]
   };
 
-  const REPORT_COLUMN_LABELS = {
+  const REPORT_COLUMN_LABELS: Record<string, string> = {
     ...Object.fromEntries(REQUIRED_COLUMNS),
     datetime: "Generated Date & Time",
     userCode: "User Code",
@@ -334,7 +374,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     vat: "VAT Amount"
   };
 
-  function normalizeHeader(value) {
+  function normalizeHeader(value: unknown): string {
     return String(value ?? "")
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -342,18 +382,18 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       .replace(/[^a-z0-9]/g, "");
   }
 
-  function findColumns(headers) {
+  function findColumns(headers: readonly unknown[]): Record<AlphalistField, number> {
     const normalized = headers.map(normalizeHeader);
-    const result = {};
+    const result = {} as Record<AlphalistField, number>;
 
     for (const [field, aliases] of Object.entries(COLUMNS)) {
-      result[field] = normalized.findIndex((header) => aliases.includes(header));
+      result[field as AlphalistField] = normalized.findIndex((header) => aliases.includes(header));
     }
 
     return result;
   }
 
-  function cleanText(value) {
+  function cleanText(value: unknown): string {
     return String(value ?? "")
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -362,7 +402,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       .trim();
   }
 
-  function validateAtcTaxRate(atcValue, rateValue) {
+  function validateAtcTaxRate(atcValue: unknown, rateValue?: unknown): { valid: boolean; atc: string; expectedRate: null; source: string } {
     const atc = cleanText(atcValue).toUpperCase();
     return {
       valid: VALID_ATC_CODES.has(atc),
@@ -372,7 +412,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     };
   }
 
-  function levenshteinDistance(left, right) {
+  function levenshteinDistance(left: string, right: string): number {
     if (left === right) return 0;
     if (!left.length) return right.length;
     if (!right.length) return left.length;
@@ -380,31 +420,34 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
       const current = [leftIndex];
       for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
+        // Non-null: previous always holds right.length + 1 entries, and current
+        // is filled left to right, so indices 0..rightIndex are set here.
         current[rightIndex] = Math.min(
-          current[rightIndex - 1] + 1,
-          previous[rightIndex] + 1,
-          previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1)
+          current[rightIndex - 1]! + 1,
+          previous[rightIndex]! + 1,
+          previous[rightIndex - 1]! + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1)
         );
       }
       previous = current;
     }
-    return previous[right.length];
+    // Non-null: previous holds right.length + 1 entries (see above).
+    return previous[right.length]!;
   }
 
-  function getColumnSuggestions(headers, reportType) {
+  function getColumnSuggestions(headers: readonly unknown[], reportType: string): ColumnSuggestion[] {
     const normalizedHeaders = headers.map(normalizeHeader);
-    const columnMap = LEDGER_COLUMNS[reportType] || COLUMNS;
+    const columnMap: Record<string, string[]> = LEDGER_COLUMNS[reportType] || COLUMNS;
     const requiredFields = reportType && LEDGER_COLUMNS[reportType]
       ? getRequiredColumns(reportType)
       : REQUIRED_COLUMNS.map(([field]) => field);
-    const suggestions = [];
+    const suggestions: ColumnSuggestion[] = [];
 
     for (const field of requiredFields) {
       const aliases = columnMap[field];
       if (!aliases) continue;
       if (normalizedHeaders.some((header) => aliases.includes(header))) continue;
 
-      let best = null;
+      let best: ColumnSuggestion | null = null;
       normalizedHeaders.forEach((header, index) => {
         if (!header) return;
         const distance = levenshteinDistance(header, field);
@@ -427,7 +470,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return suggestions;
   }
 
-  function normalizeNumericId(value, label, minWidth, maxWidth, errors, rowNumber) {
+  function normalizeNumericId(value: unknown, label: string, minWidth: number, maxWidth: number, errors: string[], rowNumber: number): string {
     const raw = String(value ?? "").trim();
 
     if (!/^\d+$/.test(raw)) {
@@ -443,7 +486,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return raw;
   }
 
-  function normalizeTin(value, label, errors, rowNumber) {
+  function normalizeTin(value: unknown, label: string, errors: string[], rowNumber: number): string {
     const raw = String(value ?? "").trim();
 
     if (!/^\d{9}$/.test(raw)) {
@@ -454,7 +497,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return raw;
   }
 
-  function parseAmount(value, label, errors, rowNumber, required, allowNegative = false) {
+  function parseAmount(value: unknown, label: string, errors: string[], rowNumber: number, required: boolean, allowNegative = false): number | null {
     if (value === null || value === undefined || String(value).trim() === "") {
       if (required) {
         errors.push(`Row ${rowNumber}: ${label} is required.`);
@@ -482,11 +525,11 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return cents;
   }
 
-  function formatCents(cents) {
+  function formatCents(cents: number): string {
     return (cents / 100).toFixed(2);
   }
 
-  function parsePeriod(value) {
+  function parsePeriod(value: unknown): SelectedPeriod | null {
     const match = /^(\d{4})-(\d{2})$/.exec(String(value ?? ""));
     if (!match) {
       return null;
@@ -504,7 +547,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     };
   }
 
-  function metadataValue(value, label, width, errors, pattern) {
+  function metadataValue(value: unknown, label: string, width: number, errors: string[], pattern?: RegExp): string {
     const text = cleanText(value);
 
     if (!text) {
@@ -525,7 +568,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return text;
   }
 
-  function fixedDigits(value, label, minWidth, maxWidth, errors) {
+  function fixedDigits(value: unknown, label: string, minWidth: number, maxWidth: number, errors: string[]): string {
     const digits = String(value ?? "").trim();
     if (!new RegExp(`^\\d{${minWidth},${maxWidth}}$`).test(digits)) {
       const lengthRule = minWidth === maxWidth ? `exactly ${minWidth}` : `${minWidth} to ${maxWidth}`;
@@ -536,16 +579,17 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return digits;
   }
 
-  function getRequiredColumns(reportType) {
+  function getRequiredColumns(reportType: string): string[] {
     return REPORT_COLUMNS[reportType] ?? [];
   }
 
-  function getMissingColumns(headers, reportType) {
+  function getMissingColumns(headers: readonly unknown[], reportType: string): string[] {
     const aliases = LEDGER_COLUMNS[reportType];
     if (aliases) {
       const normalizedHeaders = headers.map(normalizeHeader);
       return getRequiredColumns(reportType)
-        .filter((field) => !normalizedHeaders.some((header) => aliases[field].includes(header)))
+        // Non-null: REPORT_COLUMNS lists, for each ledger type, only keys of its LEDGER_COLUMNS entry.
+        .filter((field) => !normalizedHeaders.some((header) => aliases[field]!.includes(header)))
         .map((field) => REPORT_COLUMN_LABELS[field] || field);
     }
 
@@ -555,24 +599,26 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       .map(([, label]) => label);
   }
 
-  function ledgerColumns(headers, reportType) {
+  function ledgerColumns(headers: readonly unknown[], reportType: string): Record<string, number> {
     const normalizedHeaders = headers.map(normalizeHeader);
     return Object.fromEntries(
-      Object.entries(LEDGER_COLUMNS[reportType]).map(([field, aliases]) => [
+      // Non-null: only buildLedgerDat calls this, and only for keys of LEDGER_COLUMNS.
+      Object.entries(LEDGER_COLUMNS[reportType]!).map(([field, aliases]) => [
         field,
         normalizedHeaders.findIndex((header) => aliases.includes(header))
       ])
     );
   }
 
-  function findColumnValues(columns, values, fields) {
+  function findColumnValues(columns: Record<string, number>, values: readonly Cell[], fields: string[]): Record<string, Cell> {
+    // Non-null: fields are the keys of the alias map that columns was built from (ledgerColumns).
     return Object.fromEntries(fields.map((field) => [
       field,
-      columns[field] >= 0 ? values[columns[field]] : ""
+      columns[field]! >= 0 ? values[columns[field]!] : ""
     ]));
   }
 
-  function cleanLedgerText(value, label, rowNumber, errors, required, maxLength) {
+  function cleanLedgerText(value: unknown, label: string, rowNumber: number, errors: string[], required: boolean, maxLength?: number): string {
     const text = cleanText(value);
     if (required && !text) {
       errors.push(`Row ${rowNumber}: ${label} is required.`);
@@ -583,7 +629,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return text;
   }
 
-  function parseExcelDate(value) {
+  function parseExcelDate(value: unknown): Date | null {
     if (value instanceof Date && !Number.isNaN(value.getTime())) {
       return value;
     }
@@ -654,7 +700,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return null;
   }
 
-  function formatLedgerDate(value, label, rowNumber, errors, includeTime) {
+  function formatLedgerDate(value: unknown, label: string, rowNumber: number, errors: string[], includeTime: boolean): string {
     const date = parseExcelDate(value);
     if (!date) {
       errors.push(`Row ${rowNumber}: ${label} must be a valid date${includeTime ? " and time" : ""}.`);
@@ -674,7 +720,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return `${month}/${day}/${year} ${displayHour}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}${meridiem}`;
   }
 
-  function checkLedgerPeriod(value, selectedPeriod, errors, rowNumber) {
+  function checkLedgerPeriod(value: unknown, selectedPeriod: SelectedPeriod, errors: string[], rowNumber: number): void {
     if (value === null || value === undefined || String(value).trim() === "") {
       return;
     }
@@ -686,8 +732,19 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     }
   }
 
-  function buildLedgerDat({ headers, rows, rowNumbers, reportType, selectedPeriod, agentTin, agentBranch, agentRdo, agentName }) {
-    const aliases = LEDGER_COLUMNS[reportType];
+  function buildLedgerDat({ headers, rows, rowNumbers, reportType, selectedPeriod, agentTin, agentBranch, agentRdo, agentName }: {
+    headers: readonly unknown[];
+    rows: readonly Cell[][];
+    rowNumbers: readonly number[];
+    reportType: string;
+    selectedPeriod: SelectedPeriod;
+    agentTin: string;
+    agentBranch: string;
+    agentRdo: string;
+    agentName: string;
+  }): BuildDatResult {
+    // Non-null: buildDat calls buildLedgerDat only when LEDGER_COLUMNS[reportType] is set.
+    const aliases = LEDGER_COLUMNS[reportType]!;
     const columns = ledgerColumns(headers, reportType);
     const missingColumns = getMissingColumns(headers, reportType);
     if (missingColumns.length) {
@@ -700,8 +757,8 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       };
     }
 
-    const errors = [];
-    const detailRecords = [];
+    const errors: string[] = [];
+    const detailRecords: string[][] = [];
 
     let totalDebit = 0;
     let totalCredit = 0;
@@ -740,7 +797,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const particulars = cleanLedgerText(source.details, "Details", rowNumber, errors, false);
         const amount = parseAmount(source.amount, "Amount", errors, rowNumber, false, true);
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || amount === null) {
           return;
         }
 
@@ -774,7 +833,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
           errors.push(`Row ${rowNumber}: Enter a debit or credit amount.`);
         }
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || debit === null || credit === null) {
           return;
         }
 
@@ -808,7 +869,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const withholding = parseAmount(source.withholding, "Withholding Amount", errors, rowNumber, false);
         const net = parseAmount(source.net, "Net Sales", errors, rowNumber, false);
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || amount === null || discount === null || vat === null || withholding === null || net === null) {
           return;
         }
 
@@ -855,7 +918,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
           errors.push(`Row ${rowNumber}: Enter a debit, credit, or amount value.`);
         }
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || debit === null || credit === null || amount === null || discount === null || vat === null || withholding === null || net === null) {
           return;
         }
 
@@ -894,7 +959,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
           errors.push(`Row ${rowNumber}: Enter a debit or credit amount.`);
         }
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || debit === null || credit === null) {
           return;
         }
 
@@ -921,7 +988,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const credit = parseAmount(source.credit, "Credit", errors, rowNumber, false);
         const balance = parseAmount(source.balance, "Balance", errors, rowNumber, false);
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || debit === null || credit === null || balance === null) {
           return;
         }
 
@@ -951,7 +1020,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const price = parseAmount(source.price, "Price", errors, rowNumber, false);
         const total = parseAmount(source.total, "Total", errors, rowNumber, false);
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || quantity === null || price === null || total === null) {
           return;
         }
 
@@ -986,7 +1057,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const vat = parseAmount(source.vat, "VAT Amount", errors, rowNumber, false);
         const net = parseAmount(source.net, "Net Amount", errors, rowNumber, false);
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || grossAmount === null || taxBase === null || vatExempt === null || vatZero === null || discount === null || vat === null || net === null) {
           return;
         }
 
@@ -1049,7 +1122,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     const header = ["H", formCode, agentTin, agentBranch, agentName, selectedPeriod.formatted, agentRdo];
     const records = [header, ...detailRecords];
     const recordLabel = detailRecords.length === 1 ? "record" : "records";
-    let summary;
+    let summary: string;
 
     if (reportType === "CRB") {
       records.push([
@@ -1178,8 +1251,8 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     };
   }
 
-  function buildDat({ headers, rows, rowNumbers = [], reportType, period, agent }) {
-    const errors = [];
+  function buildDat({ headers, rows, rowNumbers = [], reportType, period, agent }: BuildDatInput): BuildDatResult {
+    const errors: string[] = [];
     const report = REPORTS[reportType];
 
     if (!report && !LEDGER_COLUMNS[reportType]) {
@@ -1197,7 +1270,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     const agentName = metadataValue(agent?.name, "Withholding agent registered name", 50, errors);
 
     if (LEDGER_COLUMNS[reportType]) {
-      if (errors.length) {
+      // A null selectedPeriod always pushed an error above, so the null check
+      // never changes the outcome; it only narrows the type.
+      if (errors.length || !selectedPeriod) {
         return { errors, filename: "", text: "" };
       }
 
@@ -1223,11 +1298,13 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       errors.push(`Missing required Excel columns: ${missingColumns.join(", ")}.`);
     }
 
-    if (errors.length) {
+    // Type narrowing only: a null selectedPeriod always pushed an error above, and
+    // report is set here (unknown types returned early, ledger types returned above).
+    if (errors.length || !selectedPeriod || !report) {
       return { errors, filename: "", text: "", columns, missingColumns };
     }
 
-    const detailRows = [];
+    const detailRows: string[][] = [];
     let totalIncome = 0;
     let totalWithheld = 0;
 
@@ -1253,7 +1330,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const rate = parseAmount(values[columns.rate], "Tax Rate", errors, rowNumber, true);
         const withheld = parseAmount(values[columns.withheld], "Tax Amount", errors, rowNumber, false);
 
-        const limitedText = [
+        const limitedText: [string, number, string][] = [
           [name, 50, "Company Name"],
           [lastName, 30, "Last Name"],
           [firstName, 30, "First Name"],
@@ -1273,7 +1350,10 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         }
 
         if (atc) {
-          const atcRate = validateAtcTaxRate(atc, formatCents(rate));
+          // rate can really be null here (blank Tax Rate, error already pushed): the
+          // cast keeps the JS behaviour, where formatCents(null) gives "0.00" and
+          // validateAtcTaxRate ignores its rate argument.
+          const atcRate = validateAtcTaxRate(atc, formatCents(rate as number));
           if (!atcRate.valid) {
             errors.push(`Row ${rowNumber}: ATC ${atcRate.atc} is not present in the BIR DAT validator ATC reference.`);
           }
@@ -1292,7 +1372,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
           }
         }
 
-        if (errors.length !== rowErrorsBefore) {
+        // parseAmount pushes an error before every null return, so the null checks never
+        // change the outcome here; they only narrow the amounts to number for the code below.
+        if (errors.length !== rowErrorsBefore || income === null || rate === null || withheld === null) {
           return;
         }
 
@@ -1375,7 +1457,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         ["Last Name", agentLastName],
         ["First Name", agentFirstName],
         ["Middle Name", agentMiddleName]
-      ]) {
+      ] as const) {
         if (value.length > 30) {
           errors.push(`Withholding agent ${label} must be 30 characters or fewer after removing special characters.`);
         }
@@ -1437,7 +1519,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     };
   }
 
-  function periodsInSameQuarter(sourcePeriod, selectedPeriod) {
+  function periodsInSameQuarter(sourcePeriod: string, selectedPeriod: string): boolean {
     const sourceMatch = /^(\d{2})\/(\d{4})$/.exec(sourcePeriod);
     const selectedMatch = /^(\d{2})\/(\d{4})$/.exec(selectedPeriod);
     if (!sourceMatch || !selectedMatch) return false;
@@ -1449,7 +1531,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return Math.floor((sourceMonth - 1) / 3) === Math.floor((selectedMonth - 1) / 3);
   }
 
-  function parseSourcePeriod(value) {
+  function parseSourcePeriod(value: unknown): string | null {
     if (value instanceof Date && !Number.isNaN(value.getTime())) {
       return `${String(value.getMonth() + 1).padStart(2, "0")}/${value.getFullYear()}`;
     }
@@ -1483,7 +1565,8 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
 
     const monthFirst = /^(\d{1,2})[/-](\d{4})$/.exec(text);
     if (monthFirst && Number(monthFirst[1]) >= 1 && Number(monthFirst[1]) <= 12) {
-      return `${monthFirst[1].padStart(2, "0")}/${monthFirst[2]}`;
+      // Non-null: capture group 1 is not optional, so it is set whenever the regex matched.
+      return `${monthFirst[1]!.padStart(2, "0")}/${monthFirst[2]}`;
     }
 
     const yearFirst = /^(\d{4})-(\d{2})/.exec(text);
@@ -1501,7 +1584,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
   // Column headings printed on the BIR alphalist report layout, after removing
   // the "(n)" column numbers and dash rules. Kept separate from COLUMNS so the
   // data-only alias matching is unaffected.
-  const REPORT_LAYOUT_FIELDS = {
+  const REPORT_LAYOUT_FIELDS: Record<string, string[]> = {
     seq: ["seqno", "sequenceno", "seq"],
     tin: ["taxpayeridentificationno", "taxpayeridentificationnumber", "tin"],
     registeredName: ["corporationregisteredname", "corporation", "registeredname"],
@@ -1514,9 +1597,9 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
   };
   const REPORT_LAYOUT_REQUIRED = ["tin", "registeredName", "individualName", "atc", "income", "rate", "withheld"];
   const REPORT_LAYOUT_TYPES = ["1600VT", "1601EQ", "2550M", "2550Q"];
-  const REPORT_LAYOUT_TITLES = { MAP: ["1600VT"], QAP: ["1601EQ"], SAWT: ["2550M", "2550Q"] };
+  const REPORT_LAYOUT_TITLES: Record<string, string[]> = { MAP: ["1600VT"], QAP: ["1601EQ"], SAWT: ["2550M", "2550Q"] };
   // Canonical headings emitted for buildDat; each resolves through COLUMNS.
-  const CANONICAL_HEADERS = [
+  const CANONICAL_HEADERS: [string, string][] = [
     ["tin", "Vendor TIN"],
     ["branch", "Branch Code"],
     ["registeredName", "Company Name"],
@@ -1530,24 +1613,24 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     ["withheld", "Tax Amount"]
   ];
 
-  function normalizeReportHeader(value) {
+  function normalizeReportHeader(value: unknown): string {
     return normalizeHeader(String(value ?? "").replace(/\(\s*\d+\s*\)/g, "").replace(/-{2,}/g, ""));
   }
 
-  function isBlankCell(value) {
+  function isBlankCell(value: unknown): boolean {
     return value === null || value === undefined || String(value).trim() === "";
   }
 
   // Splits "XXX-XXX-XXX" or "XXX-XXX-XXX-BBB(B)" (dashes optional). Returns
   // null when the value does not match that strict pattern; nothing is guessed.
-  function splitTinBranch(value) {
+  function splitTinBranch(value: unknown): { tin: string; branch: string } | null {
     const text = String(value ?? "").trim();
     const match = /^(\d{3})-?(\d{3})-?(\d{3})(?:-?(\d{3,4}))?$/.exec(text);
     if (!match) return null;
     return { tin: `${match[1]}${match[2]}${match[3]}`, branch: match[4] ?? "" };
   }
 
-  function amountToCents(value) {
+  function amountToCents(value: unknown): number | null {
     if (isBlankCell(value)) return 0;
     const number = typeof value === "number" ? value : Number(String(value).replace(/[,\s₱$]/g, ""));
     if (!Number.isFinite(number)) return null;
@@ -1564,15 +1647,18 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
    * @param {number} [options.rowOffset] sheet row index of matrix[0] (0 when the sheet starts at A1)
    * @param {string} [options.reportType] selected report, used for layout/title checks
    */
-  function extractReportLayout(matrix, options = {}) {
-    const merges = Array.isArray(options.merges) ? options.merges : [];
+  function extractReportLayout(
+    matrix: Array<Cell[] | null | undefined>,
+    options: { merges?: MergeRange[]; rowOffset?: number; reportType?: string } = {}
+  ): ReportLayoutResult {
+    const merges: MergeRange[] = Array.isArray(options.merges) ? options.merges : [];
     const rowOffset = Number(options.rowOffset) || 0;
     const reportType = options.reportType || "";
-    const errors = [];
-    const warnings = [];
-    const notes = [];
-    const empty = { headers: [], rows: [], rowNumbers: [], metadata: {}, errors, warnings, notes, reconciliation: null };
-    const sheetRow = (index) => index + rowOffset + 1;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const notes: string[] = [];
+    const empty: ReportLayoutResult = { headers: [], rows: [], rowNumbers: [], metadata: {}, errors, warnings, notes, reconciliation: null };
+    const sheetRow = (index: number) => index + rowOffset + 1;
 
     if (reportType && !REPORT_LAYOUT_TYPES.includes(reportType)) {
       errors.push("BIR report layout mode supports the MAP (1600VT), QAP (1601EQ) and SAWT (2550M/2550Q) reports only. Use data-only mode for Books of Accounts.");
@@ -1581,10 +1667,11 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
 
     // 1. Locate the header row: the first row that names every required BIR column.
     let headerIndex = -1;
-    let spans = null;
+    let spans: Record<string, number> | null = null;
     for (let index = 0; index < Math.min(matrix.length, 40) && headerIndex < 0; index++) {
-      const row = Array.isArray(matrix[index]) ? matrix[index] : [];
-      const found = {};
+      // Cast: Array.isArray does not narrow an element access with a non-const index.
+      const row = Array.isArray(matrix[index]) ? (matrix[index] as Cell[]) : [];
+      const found: Record<string, number> = {};
       row.forEach((cell, column) => {
         const normalized = normalizeReportHeader(cell);
         if (!normalized) return;
@@ -1601,22 +1688,24 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
       }
     }
 
-    if (headerIndex < 0) {
+    // spans is set together with headerIndex, so the null check only narrows the type.
+    if (headerIndex < 0 || !spans) {
       errors.push("No BIR alphalist header row was found. Expected the columns: Taxpayer Identification No., Corporation (Registered Name), Individual (Last Name, First Name, Middle Name), ATC Code, Amount of Income Payment, Tax Rate and Amount of Tax Withheld.");
       return empty;
     }
 
     // Column span of each header (merged header cells cover several columns).
     let headerEnd = headerIndex;
-    const fieldSpans = {};
+    const fieldSpans: Record<string, [number, number]> = {};
     for (const [field, column] of Object.entries(spans)) {
       const merge = merges.find((range) => range.s.r === headerIndex && range.s.c === column);
       fieldSpans[field] = merge ? [merge.s.c, merge.e.c] : [column, column];
       if (merge) headerEnd = Math.max(headerEnd, merge.e.r);
     }
-    const spanOf = (column) => Object.keys(fieldSpans)
-      .find((field) => column >= fieldSpans[field][0] && column <= fieldSpans[field][1]);
-    const readField = (row, field) => {
+    // Non-null: field comes from Object.keys(fieldSpans).
+    const spanOf = (column: number) => Object.keys(fieldSpans)
+      .find((field) => column >= fieldSpans[field]![0] && column <= fieldSpans[field]![1]);
+    const readField = (row: readonly Cell[], field: string): Cell => {
       if (!fieldSpans[field]) return "";
       const [start, end] = fieldSpans[field];
       for (let column = start; column <= end; column++) {
@@ -1626,7 +1715,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     };
 
     // 2. Title block above the header: agent identity and the report title.
-    const metadata = {};
+    const metadata: ReportLayoutMetadata = {};
     for (let index = 0; index < headerIndex; index++) {
       for (const cell of matrix[index] || []) {
         const text = String(cell ?? "");
@@ -1643,12 +1732,14 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         const rdoMatch = /\b(?:RDO(?:\s+CODE)?|REVENUE\s+DISTRICT(?:\s+OFFICE)?(?:\s+CODE)?)\s*[:#-]\s*(\d{3})\b/i.exec(text);
         if (rdoMatch && !metadata.agentRdo) metadata.agentRdo = rdoMatch[1];
         const nameMatch = /\b(?:WITHHOLDING\s+AGENT(?:'S)?\s+(?:REGISTERED\s+)?NAME|REGISTERED\s+NAME|COMPANY\s+NAME)\s*:\s*(.+)/i.exec(text);
-        if (nameMatch && !metadata.agentName) metadata.agentName = nameMatch[1].trim();
+        // Non-null: capture group 1 is not optional in either regex, so it is set on a match.
+        if (nameMatch && !metadata.agentName) metadata.agentName = nameMatch[1]!.trim();
         const titleMatch = /\((MAP|QAP|SAWT)\)/i.exec(text);
-        if (titleMatch && !metadata.reportTitle) metadata.reportTitle = titleMatch[1].toUpperCase();
+        if (titleMatch && !metadata.reportTitle) metadata.reportTitle = titleMatch[1]!.toUpperCase();
       }
     }
-    if (metadata.reportTitle && reportType && !REPORT_LAYOUT_TITLES[metadata.reportTitle].includes(reportType)) {
+    // Non-null: reportTitle is MAP, QAP or SAWT (the regex above), all keys of REPORT_LAYOUT_TITLES.
+    if (metadata.reportTitle && reportType && !REPORT_LAYOUT_TITLES[metadata.reportTitle]!.includes(reportType)) {
       warnings.push(`The workbook title says ${metadata.reportTitle}, but the selected report is ${reportType}. Confirm that the correct report was selected.`);
     }
 
@@ -1668,16 +1759,17 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     }
 
     const headers = CANONICAL_HEADERS.map(([, label]) => label);
-    const rows = [];
-    const rowNumbers = [];
-    const misaligned = new Set();
+    const rows: Cell[][] = [];
+    const rowNumbers: number[] = [];
+    const misaligned = new Set<number>();
     let blankCount = 0;
     let totalIncome = 0;
     let totalWithheld = 0;
     let amountsReadable = true;
 
     for (let index = headerEnd + 1; index < stopIndex; index++) {
-      const raw = Array.isArray(matrix[index]) ? matrix[index] : [];
+      // Cast: Array.isArray does not narrow an element access with a non-const index.
+      const raw = Array.isArray(matrix[index]) ? (matrix[index] as Cell[]) : [];
       if (raw.every(isBlankCell)) {
         blankCount++;
         continue;
@@ -1715,7 +1807,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
         totalWithheld += withheldCents;
       }
 
-      const canonical = {
+      const canonical: Record<string, Cell> = {
         tin: tinParts ? tinParts.tin : tinCell,
         branch: tinParts ? tinParts.branch : "",
         registeredName: individual ? "" : corporation,
@@ -1748,7 +1840,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     }
 
     // 4. Grand Total reconciliation.
-    let reconciliation = null;
+    let reconciliation: ReportLayoutReconciliation | null = null;
     const totalRow = stopIndex < matrix.length && /grand\s*total/i.test((matrix[stopIndex] || []).join(" "))
       ? matrix[stopIndex]
       : null;
@@ -1790,7 +1882,7 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return { headers, rows, rowNumbers, metadata, errors, warnings, notes, reconciliation };
   }
 
-  function columnLetter(index) {
+  function columnLetter(index: number): string {
     let label = "";
     let value = index + 1;
     while (value > 0) {
@@ -1801,12 +1893,13 @@ import { BIR_ATC_REFERENCE } from "./atc-reference.js";
     return label;
   }
 
-  async function getJsonSchema(schemaId) {
+  async function getJsonSchema(schemaId: string): Promise<unknown> {
     if (!Object.prototype.hasOwnProperty.call(JSON_SCHEMAS, schemaId)) {
       throw new Error(`Unsupported JSON schema: ${schemaId}`);
     }
 
-    const schema = JSON_SCHEMAS[schemaId];
+    // Non-null: the own-property check above threw for any unknown schemaId.
+    const schema = JSON_SCHEMAS[schemaId]!;
     if (typeof window === "undefined") {
       const { readFile } = await import("node:fs/promises");
       return JSON.parse(await readFile(new URL("../" + schema.nodePath.replace(/^\.\//, ""), import.meta.url), "utf8"));

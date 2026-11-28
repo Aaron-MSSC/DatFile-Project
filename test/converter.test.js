@@ -8,7 +8,7 @@ import {
   getJsonSchema,
   parseExcelDate,
   validateAtcTaxRate
-} from "../shared/converter.js";
+} from "../shared/converter.ts";
 
 const headers = [
   "Reporting Month",

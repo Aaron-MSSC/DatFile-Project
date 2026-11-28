@@ -1,4 +1,52 @@
-import * as DatConverter from "./converter.js";
+import * as DatConverter from "./converter.ts";
+
+/** Field names a mapping profile maps from the SQL result (canonical field -> SQL field). */
+type MappingFields = {
+  tin: string;
+  registeredName: string;
+  atc: string;
+  income: string;
+  rate: string;
+  withheld: string;
+  nature?: string;
+  branch?: string;
+  lastName?: string;
+  firstName?: string;
+  middleName?: string;
+};
+
+type MappingProfile = {
+  id: string;
+  formType: string;
+  reportType: string;
+  status: string;
+  reason: string;
+  fields: MappingFields;
+};
+
+/** The subset of JSON Schema read by validateSqlJson. */
+type JsonSchemaProperty = { type?: string | string[]; const?: unknown; items?: JsonSchemaObject };
+type JsonSchemaObject = {
+  properties?: Record<string, JsonSchemaProperty>;
+  required?: string[];
+  additionalProperties?: boolean;
+};
+
+/** One details[] record of an SQL-to-JSON result. */
+type SqlDetail = Record<string, unknown>;
+
+type SourceMetadata = { agentTin?: string; agentBranch?: string; agentName?: string; agentRdo?: string };
+
+type SqlSource = {
+  headers: string[];
+  rows: unknown[][];
+  rowNumbers: number[];
+  metadata: SourceMetadata;
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  profile: MappingProfile | null;
+};
 
   // Forms covered by the SQL-to-JSON contract in Documentation/SQL_to_JSON.
   const SQL_JSON_FORMS = ["0619F", "1601FQ", "2306", "2550M", "2550Q"];
@@ -16,7 +64,7 @@ import * as DatConverter from "./converter.js";
    * Fields the SQL results do not provide (branch code, individual payee
    * Last/First/Middle names) are never defaulted.
    */
-  const MAPPING_PROFILES = [
+  const MAPPING_PROFILES: MappingProfile[] = [
     {
       id: "1601FQ-to-1601EQ",
       formType: "1601FQ",
@@ -53,7 +101,7 @@ import * as DatConverter from "./converter.js";
 
   const AGENT_FIELDS = { tin: "taxidnum", name: "coname", rdo: "rdo" };
 
-  function typeMatches(value, type) {
+  function typeMatches(value: unknown, type: string | undefined): boolean {
     switch (type) {
       case "null": return value === null;
       case "string": return typeof value === "string";
@@ -68,9 +116,9 @@ import * as DatConverter from "./converter.js";
 
   // Validates the subset of JSON Schema used by the SQL_to_JSON contracts:
   // formType const, details array of objects, required keys, no extra keys, types.
-  function validateSqlJson(json, schema) {
-    const errors = [];
-    const push = (message) => {
+  function validateSqlJson(json: unknown, schema: JsonSchemaObject): string[] {
+    const errors: string[] = [];
+    const push = (message: string) => {
       if (errors.length < MAX_REPORTED_ERRORS) errors.push(message);
       else if (errors.length === MAX_REPORTED_ERRORS) errors.push("Further schema errors were not listed.");
     };
@@ -79,23 +127,25 @@ import * as DatConverter from "./converter.js";
       return ["The JSON file must contain an object with formType and details."];
     }
     const expectedForm = schema?.properties?.formType?.const;
-    if (expectedForm && json.formType !== expectedForm) {
+    // Casts below: typeMatches(json, "object") above has confirmed json is a plain object.
+    if (expectedForm && (json as SqlDetail).formType !== expectedForm) {
       push(`formType must be "${expectedForm}".`);
     }
-    for (const key of Object.keys(json)) {
+    for (const key of Object.keys(json as SqlDetail)) {
       if (schema.additionalProperties === false && !schema.properties?.[key]) {
         push(`Unexpected top-level field "${key}".`);
       }
     }
-    if (!Array.isArray(json.details)) {
+    if (!Array.isArray((json as SqlDetail).details)) {
       push("details must be an array.");
       return errors;
     }
 
-    const itemSchema = schema?.properties?.details?.items || {};
-    const properties = itemSchema.properties || {};
-    const required = itemSchema.required || [];
-    json.details.forEach((item, index) => {
+    const itemSchema: JsonSchemaObject = schema?.properties?.details?.items || {};
+    const properties: Record<string, JsonSchemaProperty> = itemSchema.properties || {};
+    const required: string[] = itemSchema.required || [];
+    // Cast: the Array.isArray check above returned early for a non-array details.
+    (json as { details: unknown[] }).details.forEach((item, index) => {
       const at = `details[${index + 1}]`;
       if (!typeMatches(item, "object")) {
         push(`${at}: each detail must be an object.`);
@@ -104,7 +154,8 @@ import * as DatConverter from "./converter.js";
       for (const key of required) {
         if (!Object.prototype.hasOwnProperty.call(item, key)) push(`${at}: missing field "${key}".`);
       }
-      for (const [key, value] of Object.entries(item)) {
+      // Cast: typeMatches(item, "object") above has confirmed item is a plain object.
+      for (const [key, value] of Object.entries(item as SqlDetail)) {
         const definition = properties[key];
         if (!definition) {
           if (itemSchema.additionalProperties === false) push(`${at}: unexpected field "${key}".`);
@@ -123,12 +174,16 @@ import * as DatConverter from "./converter.js";
    * Parses and schema-validates an uploaded SQL-to-JSON result.
    * @returns {Promise<{ json: object|null, formType: string, errors: string[] }>}
    */
-  async function parseSqlJson(text, loadSchema = DatConverter.getJsonSchema) {
+  async function parseSqlJson(
+    text: unknown,
+    loadSchema: (formType: string) => Promise<unknown> = DatConverter.getJsonSchema
+  ): Promise<{ json: unknown; formType: string; errors: string[] }> {
     let json;
     try {
       json = JSON.parse(String(text ?? "").replace(/^﻿/, ""));
     } catch (error) {
-      return { json: null, formType: "", errors: [`The file is not valid JSON: ${error.message}`] };
+      // Cast: JSON.parse throws SyntaxError, an Error.
+      return { json: null, formType: "", errors: [`The file is not valid JSON: ${(error as Error).message}`] };
     }
 
     const formType = json && typeof json === "object" ? json.formType : undefined;
@@ -140,22 +195,24 @@ import * as DatConverter from "./converter.js";
       };
     }
 
-    let schema;
+    let schema: unknown;
     try {
       schema = await loadSchema(formType);
     } catch (error) {
-      return { json: null, formType, errors: [`Could not load the ${formType} schema: ${error.message}`] };
+      // Cast: read .message as before; the type does not change what is read.
+      return { json: null, formType, errors: [`Could not load the ${formType} schema: ${(error as Error).message}`] };
     }
 
-    const errors = validateSqlJson(json, schema);
+    // Cast: loadSchema resolves to one of the Documentation/SQL_to_JSON schema documents.
+    const errors = validateSqlJson(json, schema as JsonSchemaObject);
     return { json: errors.length ? null : json, formType, errors };
   }
 
-  function findProfile(formType, reportType, profiles = MAPPING_PROFILES) {
+  function findProfile(formType: string, reportType: string, profiles: MappingProfile[] = MAPPING_PROFILES): MappingProfile | null {
     return profiles.find((profile) => profile.formType === formType && profile.reportType === reportType) || null;
   }
 
-  function text(value) {
+  function text(value: unknown): string {
     return value === null || value === undefined ? "" : String(value).trim();
   }
 
@@ -163,14 +220,18 @@ import * as DatConverter from "./converter.js";
    * Converts a validated SQL-to-JSON result into a canonical buildDat source.
    * Row numbers refer to details[] entries (1-based).
    */
-  function toSource(json, reportType, profiles = MAPPING_PROFILES) {
-    const errors = [];
-    const warnings = [];
-    const notes = [];
+  function toSource(
+    json: { formType?: string; details?: SqlDetail[] } | null | undefined,
+    reportType: string,
+    profiles: MappingProfile[] = MAPPING_PROFILES
+  ): SqlSource {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const notes: string[] = [];
     const details = Array.isArray(json?.details) ? json.details : [];
     const formType = json?.formType || "";
-    const metadata = {};
-    const result = (extra = {}) => ({
+    const metadata: SourceMetadata = {};
+    const result = (extra: Partial<SqlSource> = {}): SqlSource => ({
       headers: [],
       rows: [],
       rowNumbers: [],
@@ -183,10 +244,11 @@ import * as DatConverter from "./converter.js";
     });
 
     // Withholding agent details, for pre-filling step 4.
-    const agentValues = {};
+    // Cast: the loop below sets every AGENT_FIELDS key before any read.
+    const agentValues = {} as Record<keyof typeof AGENT_FIELDS, Set<string>>;
     for (const [key, field] of Object.entries(AGENT_FIELDS)) {
       const values = new Set(details.map((item) => text(item?.[field])).filter(Boolean));
-      agentValues[key] = values;
+      agentValues[key as keyof typeof AGENT_FIELDS] = values;
       if (values.size > 1) {
         warnings.push(`The details contain ${values.size} different withholding agent ${key === "tin" ? "TINs" : key === "rdo" ? "RDO codes" : "names"}; step 4 was not pre-filled for this value.`);
       }
@@ -199,7 +261,8 @@ import * as DatConverter from "./converter.js";
       }
     }
     if (agentValues.name.size === 1) metadata.agentName = [...agentValues.name][0];
-    if (agentValues.rdo.size === 1 && /^\d{3}$/.test([...agentValues.rdo][0])) metadata.agentRdo = [...agentValues.rdo][0];
+    // Non-null: the set has exactly one element.
+    if (agentValues.rdo.size === 1 && /^\d{3}$/.test([...agentValues.rdo][0]!)) metadata.agentRdo = [...agentValues.rdo][0];
 
     if (!details.length) {
       errors.push("The JSON result has no details records.");
@@ -221,8 +284,8 @@ import * as DatConverter from "./converter.js";
     }
 
     const headers = [...DatConverter.CANONICAL_HEADERS.map(([, label]) => label), "Reporting Month"];
-    const rows = [];
-    const rowNumbers = [];
+    const rows: unknown[][] = [];
+    const rowNumbers: number[] = [];
     details.forEach((item, index) => {
       const rowNumber = index + 1;
       const tinRaw = text(item[fields.tin]);
@@ -241,7 +304,7 @@ import * as DatConverter from "./converter.js";
         ? `${String(month).padStart(2, "0")}/${year}`
         : "";
 
-      const canonical = {
+      const canonical: Record<string, unknown> = {
         tin: tinParts ? tinParts.tin : tinRaw,
         branch,
         registeredName: item[fields.registeredName],

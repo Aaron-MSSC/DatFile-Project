@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDat, extractReportLayout, splitTinBranch } from "../shared/converter.js";
+import { buildDat, extractReportLayout, splitTinBranch } from "../shared/converter.ts";
 
 // Synthetic BIR alphalist layouts modelled on Documentation/BIR/BIR REPORTS.
 // All TINs and names are fictitious.

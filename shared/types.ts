@@ -1,4 +1,13 @@
-export type AgentInfo = { tin: string; branch: string; rdo: string; name: string };
+/** Withholding agent. buildDat also reads the optional name parts for SAWT headers. */
+export type AgentInfo = {
+  tin: string;
+  branch: string;
+  rdo: string;
+  name: string;
+  lastName?: string;
+  firstName?: string;
+  middleName?: string;
+};
 
 export type Cell = string | number | boolean | Date | null | undefined;
 
@@ -12,7 +21,7 @@ export type BuildDatInput = {
 };
 
 /**
- * Result of buildDat (shared/converter.js). Failure results carry errors and
+ * Result of buildDat (shared/converter.ts). Failure results carry errors and
  * empty filename/text; success results have errors: [] plus the optional fields.
  * Ledger report types add the per-column totals; alphalist/SAWT types add
  * totalIncome/totalWithheld/reportTitle.

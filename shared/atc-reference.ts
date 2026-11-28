@@ -1,4 +1,6 @@
-export const BIR_ATC_REFERENCE = [
+export type AtcReferenceEntry = { code: string; taxTypes: string[]; formTypes: string[]; f1600: boolean };
+
+export const BIR_ATC_REFERENCE: AtcReferenceEntry[] = [
   {
     "code": "XT130",
     "taxTypes": [

@@ -3,7 +3,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const sourcePath = path.join(root, "Documentation", "regatc.dbf");
-const outputPath = path.join(root, "shared", "atc-reference.js");
+const outputPath = path.join(root, "shared", "atc-reference.ts");
 const buffer = fs.readFileSync(sourcePath);
 
 const headerLength = buffer.readUInt16LE(8);
@@ -52,7 +52,9 @@ for (let index = 0; index < recordCount; index++) {
   }
 }
 
-const generated = `export const BIR_ATC_REFERENCE = ${JSON.stringify([...entries.values()], null, 2)};
+const generated = `export type AtcReferenceEntry = { code: string; taxTypes: string[]; formTypes: string[]; f1600: boolean };
+
+export const BIR_ATC_REFERENCE: AtcReferenceEntry[] = ${JSON.stringify([...entries.values()], null, 2)};
 `;
 
 fs.writeFileSync(outputPath, generated, "utf8");

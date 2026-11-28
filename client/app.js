@@ -1,9 +1,9 @@
 import { DatAuth } from "./auth-client.js";
-import * as DatConverter from "../shared/converter.js";
-import * as DatSourceAdapters from "../shared/source-adapters.js";
-import * as DatSapWithholding from "../shared/sap-withholding.js";
-import * as DatUiHelpers from "../shared/ui-helpers.js";
-import * as Autofill from "../shared/agent-autofill.js";
+import * as DatConverter from "../shared/converter.ts";
+import * as DatSourceAdapters from "../shared/source-adapters.ts";
+import * as DatSapWithholding from "../shared/sap-withholding.ts";
+import * as DatUiHelpers from "../shared/ui-helpers.ts";
+import * as Autofill from "../shared/agent-autofill.ts";
 
 // SheetJS is loaded by its own <script> tag (vendor/xlsx.full.min.js), not bundled.
 const XLSX = globalThis.XLSX;
