@@ -15,12 +15,15 @@
     "start:dev": "node --env-file-if-exists=.env server/server.js",
     "pretest": "npm run build:client",
     "test": "node --test",
-    "generate:atc": "node scripts/generate-atc-reference.js"
+    "generate:atc": "node scripts/generate-atc-reference.js",
+    "typecheck": "tsc"
   },
   "dependencies": {
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
   }
 }

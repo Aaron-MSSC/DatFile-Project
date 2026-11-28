@@ -4,3 +4,5 @@ Mock data_DO NOT PUSH
 .claude/worktrees/
 .superpowers/
 public/build/
+node_modules/*
+!node_modules/xlsx/

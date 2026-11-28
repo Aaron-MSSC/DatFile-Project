@@ -1,0 +1,51 @@
+export type AgentInfo = { tin: string; branch: string; rdo: string; name: string };
+
+export type Cell = string | number | boolean | Date | null | undefined;
+
+export type BuildDatInput = {
+  headers: string[];
+  rows: Cell[][];
+  rowNumbers?: number[];
+  reportType: string;
+  period: string;
+  agent: AgentInfo;
+};
+
+/**
+ * Result of buildDat (shared/converter.js). Failure results carry errors and
+ * empty filename/text; success results have errors: [] plus the optional fields.
+ * Ledger report types add the per-column totals; alphalist/SAWT types add
+ * totalIncome/totalWithheld/reportTitle.
+ */
+export type BuildDatResult = {
+  errors: string[];
+  filename: string;
+  text: string;
+  detailCount?: number;
+  columns?: Record<string, number>;
+  missingColumns?: string[];
+  summary?: string;
+  reportTitle?: string;
+  totalIncome?: string;
+  totalWithheld?: string;
+  totalDebit?: string;
+  totalCredit?: string;
+  totalAmount?: string;
+  totalDiscount?: string;
+  totalVat?: string;
+  totalWithholding?: string;
+  totalNet?: string;
+};
+
+/** Shape of an entry in the REPORTS table (alphalist/form report types). */
+export type ReportDefinition = {
+  title: string;
+  headerType: string;
+  headerCode: string;
+  detailType: string;
+  detailCode: string;
+  controlType: string;
+  controlCode: string;
+  schedule: string | null;
+  isSawt?: boolean;
+};
