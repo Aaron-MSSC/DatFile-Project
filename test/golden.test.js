@@ -2,12 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { buildDat } from "../shared/converter.js";
+import { buildDat, LEDGER_COLUMNS, REPORTS } from "../shared/converter.js";
 
 const fixtureDir = path.join(import.meta.dirname, "golden", "fixtures");
 const expectedDir = path.join(import.meta.dirname, "golden", "expected");
+const fixtureFiles = fs.readdirSync(fixtureDir).filter((name) => name.endsWith(".json")).sort();
 
-for (const file of fs.readdirSync(fixtureDir).filter((name) => name.endsWith(".json")).sort()) {
+test("golden: every report type has a fixture", () => {
+  const fixtureTypes = fixtureFiles
+    .map((name) => path.basename(name, ".json"))
+    .filter((name) => !name.endsWith("-blanks"))
+    .sort();
+  const reportTypes = [...new Set([...Object.keys(REPORTS), ...Object.keys(LEDGER_COLUMNS)])].sort();
+  assert.deepEqual(fixtureTypes, reportTypes);
+});
+
+for (const file of fixtureFiles) {
   const report = path.basename(file, ".json");
   test(`golden: ${report}`, () => {
     const fixture = JSON.parse(fs.readFileSync(path.join(fixtureDir, file), "utf8"));

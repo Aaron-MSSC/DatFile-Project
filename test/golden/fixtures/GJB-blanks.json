@@ -1,0 +1,64 @@
+{
+  "reportType": "GJB",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DTIME",
+    "REF NO",
+    "DESC",
+    "ACCT",
+    "DEBIT",
+    "CREDIT",
+    "RETRNPERIOD"
+  ],
+  "rows": [
+    [
+      "2024-03-31",
+      "GJ-001",
+      "Accrual",
+      "6100",
+      800,
+      ""
+    ],
+    [
+      "2024-03-31",
+      "GJ-001",
+      "Accrual",
+      "2100",
+      "",
+      800
+    ],
+    [
+      "2024-03-31",
+      "GJ-002",
+      "Misc",
+      "",
+      "",
+      15.5
+    ],
+    [
+      "2024-03-31",
+      "",
+      "",
+      "",
+      800,
+      "",
+      ""
+    ],
+    [
+      "2024-03-31",
+      null,
+      null,
+      null,
+      "",
+      800,
+      null
+    ]
+  ],
+  "expectedFilename": "9876543213333032024GJB.DAT"
+}

@@ -1,0 +1,94 @@
+{
+  "reportType": "1601EQ",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "Reporting Month",
+    "Vendor TIN",
+    "Branch Code",
+    "Company Name",
+    "Last Name",
+    "First Name",
+    "Middle Name",
+    "ATC",
+    "Income Payment",
+    "Tax Rate",
+    "Tax Amount",
+    "Nature of Income"
+  ],
+  "rows": [
+    [
+      "03/2024",
+      "123456789",
+      "0001",
+      "ALPHA TRADING INC",
+      "",
+      "",
+      "",
+      "WC158",
+      1250,
+      1,
+      12.5
+    ],
+    [
+      "03/2024",
+      "111222333",
+      "0002",
+      "",
+      "DELA CRUZ",
+      "JUAN",
+      "",
+      "WC160",
+      200.5,
+      2,
+      4.01
+    ],
+    [
+      "03/2024",
+      "444555666",
+      "0000",
+      "GAMMA SERVICES CORP",
+      "",
+      "",
+      "",
+      "WC158",
+      3000,
+      1,
+      30
+    ],
+    [
+      "",
+      "123456789",
+      "0001",
+      "ALPHA TRADING INC",
+      "",
+      "",
+      "",
+      "WC158",
+      1250,
+      1,
+      12.5,
+      ""
+    ],
+    [
+      "",
+      "111222333",
+      "0002",
+      "",
+      "DELA CRUZ",
+      "JUAN",
+      "",
+      "WC160",
+      200.5,
+      2,
+      4.01,
+      null
+    ]
+  ],
+  "expectedFilename": "98765432133330320241601EQ.DAT"
+}

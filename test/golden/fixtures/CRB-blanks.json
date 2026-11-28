@@ -1,0 +1,82 @@
+{
+  "reportType": "CRB",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DATE",
+    "CST NAME",
+    "REF NO",
+    "JE NO",
+    "DETAILS",
+    "GL ACCT",
+    "GL ACCT NAME",
+    "DEBIT",
+    "CREDIT",
+    "RETRNPERIOD"
+  ],
+  "rows": [
+    [
+      "2024-03-04",
+      "ALPHA TRADING INC",
+      "OR-001",
+      "JE-001",
+      "Collection",
+      "1010",
+      "Cash",
+      5000,
+      ""
+    ],
+    [
+      "2024-03-04",
+      "ALPHA TRADING INC",
+      "OR-001",
+      "JE-001",
+      "Collection",
+      "1200",
+      "Receivables",
+      "",
+      5000
+    ],
+    [
+      "2024-03-09",
+      "",
+      "OR-002",
+      "",
+      "Adjustment",
+      "",
+      "",
+      120.75,
+      ""
+    ],
+    [
+      "2024-03-04",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      5000,
+      "",
+      ""
+    ],
+    [
+      "2024-03-04",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "",
+      5000,
+      null
+    ]
+  ],
+  "expectedFilename": "9876543213333032024CRB.DAT"
+}
