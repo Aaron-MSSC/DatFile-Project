@@ -1,10 +1,10 @@
 // Saved withholding-agent entities (TIN, branch code, RDO code, registered
 // name) used to auto-fill step 3 of the converter. Stored as JSON next to
 // users.json / audit.json. Values are never written to logs or the audit trail.
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { randomUUID } = require("node:crypto");
-const { normalizeEntity, entityKey } = require("./agent-autofill");
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { normalizeEntity, entityKey } from "../shared/agent-autofill.js";
 
 const MAX_ENTITIES = 500;
 
@@ -98,4 +98,4 @@ function createEntityStore(filePath) {
   return new EntityStore(filePath);
 }
 
-module.exports = { createEntityStore, EntityStore, MAX_ENTITIES };
+export { createEntityStore, EntityStore, MAX_ENTITIES };

@@ -6,7 +6,7 @@
  * and calls the integration service over HTTPS. Credentials come only from
  * environment variables; secrets and taxpayer data are never logged.
  */
-const { pullPlan } = require("./sap-withholding");
+import { pullPlan } from "../shared/sap-withholding.js";
 
 const DEFAULT_SCOPE = "documents.read";
 const REQUEST_TIMEOUT_MS = 60000;
@@ -298,4 +298,4 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
   return { getToken, listCodes, listDocuments, pullWithholding };
 }
 
-module.exports = { ConnectorError, createSapConnector, loadConnectorConfig };
+export { ConnectorError, createSapConnector, loadConnectorConfig };

@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { createServer } = require("../server");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "../server/server.js";
 
 test("serves registered JSON schemas for the browser converter", async (t) => {
   const server = createServer({});

@@ -1,6 +1,6 @@
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 class AuditStore {
   constructor(filePath) {
@@ -127,4 +127,4 @@ function createAuditStore(filePath) {
   return new AuditStore(filePath);
 }
 
-module.exports = { createAuditStore, AuditStore };
+export { createAuditStore, AuditStore };

@@ -2,14 +2,24 @@
   "name": "excel-dat-converter",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Browser-based Excel to BIR DAT converter",
+  "engines": {
+    "node": ">=24.2"
+  },
   "scripts": {
-    "start": "node server.js",
-    "start:dev": "node --env-file-if-exists=.env server.js",
+    "build:client": "esbuild client/main.js --bundle --format=iife --target=es2022 --sourcemap --external:node:* --outfile=public/build/app.js",
+    "prestart": "npm run build:client",
+    "start": "node server/server.js",
+    "start:dev": "node --env-file-if-exists=.env server/server.js",
+    "pretest": "npm run build:client",
     "test": "node --test",
     "generate:atc": "node scripts/generate-atc-reference.js"
   },
   "dependencies": {
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

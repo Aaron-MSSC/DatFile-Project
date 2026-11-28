@@ -1,12 +1,12 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { ConnectorError, createSapConnector, loadConnectorConfig } = require("../sap-connector");
-const { createAuthStore } = require("../auth");
-const { createAuditStore } = require("../audit");
-const { createServer } = require("../server");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ConnectorError, createSapConnector, loadConnectorConfig } from "../server/sap-connector.js";
+import { createAuthStore } from "../server/auth.js";
+import { createAuditStore } from "../server/audit.js";
+import { createServer } from "../server/server.js";
 
 const env = {
   SAP_BIR_API_BASE_URL: "https://bir-api.example.test",

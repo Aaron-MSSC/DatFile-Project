@@ -1,4 +1,5 @@
-(function () {
+import { DatHistory } from "./history-client.js";
+
   const authView = document.getElementById("auth-view");
   const authForm = document.getElementById("auth-form");
   const nameField = document.getElementById("account-name-field");
@@ -640,12 +641,12 @@
     }[m]));
   }
 
-  // Export DatAuth to global window
-  window.DatAuth = {
+  // Replaces the former global DatAuth object.
+  export const DatAuth = {
     getCurrentUser: () => currentUser,
     switchView,
     refreshRecentExports: () => {
-      if (window.DatHistory) window.DatHistory.refresh();
+      if (DatHistory) DatHistory.refresh();
     }
   };
 
@@ -663,4 +664,3 @@
       }
     })
     .catch((error) => showError(error.message));
-})();

@@ -1,12 +1,12 @@
 // Writes test/golden/expected/<REPORT>.dat from each fixture in test/golden/fixtures.
 // Refuses to overwrite an existing .dat unless run with --update.
-const fs = require("node:fs");
-const path = require("node:path");
-const { buildDat } = require("../converter");
+import fs from "node:fs";
+import path from "node:path";
+import { buildDat } from "../shared/converter.js";
 
 const update = process.argv.includes("--update");
-const fixtureDir = path.join(__dirname, "..", "test", "golden", "fixtures");
-const expectedDir = path.join(__dirname, "..", "test", "golden", "expected");
+const fixtureDir = path.join(import.meta.dirname, "..", "test", "golden", "fixtures");
+const expectedDir = path.join(import.meta.dirname, "..", "test", "golden", "expected");
 let failed = false;
 
 fs.mkdirSync(expectedDir, { recursive: true });

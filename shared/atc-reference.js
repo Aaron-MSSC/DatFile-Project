@@ -1,12 +1,4 @@
-(function (root, factory) {
-  const api = factory();
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.BIR_ATC_REFERENCE = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  return [
+export const BIR_ATC_REFERENCE = [
   {
     "code": "XT130",
     "taxTypes": [
@@ -4596,4 +4588,3 @@
     "f1600": false
   }
 ];
-});

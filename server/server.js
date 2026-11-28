@@ -1,27 +1,20 @@
-const http = require("node:http");
-const fs = require("node:fs");
-const path = require("node:path");
-const { createAuthStore, SESSION_TTL_MS } = require("./auth");
-const { createAuditStore } = require("./audit");
-const { ConnectorError, createSapConnector, loadConnectorConfig } = require("./sap-connector");
-const { createEntityStore } = require("./entities");
-const { createConversionHistoryStore, HistoryError } = require("./history");
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { createAuthStore, SESSION_TTL_MS } from "./auth.js";
+import { createAuditStore } from "./audit.js";
+import { ConnectorError, createSapConnector, loadConnectorConfig } from "./sap-connector.js";
+import { createEntityStore } from "./entities.js";
+import { createConversionHistoryStore, HistoryError } from "./history.js";
 
-const root = __dirname;
+const root = path.resolve(import.meta.dirname, "..");
 const SESSION_COOKIE = "dat_converter_session";
 const files = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
-  ["/auth-client.js", ["auth-client.js", "text/javascript; charset=utf-8"]],
-  ["/history-client.js", ["history-client.js", "text/javascript; charset=utf-8"]],
-  ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
-  ["/ui-helpers.js", ["ui-helpers.js", "text/javascript; charset=utf-8"]],
-  ["/agent-autofill.js", ["agent-autofill.js", "text/javascript; charset=utf-8"]],
-  ["/atc-reference.js", ["atc-reference.js", "text/javascript; charset=utf-8"]],
-  ["/converter.js", ["converter.js", "text/javascript; charset=utf-8"]],
-  ["/source-adapters.js", ["source-adapters.js", "text/javascript; charset=utf-8"]],
-  ["/sap-withholding.js", ["sap-withholding.js", "text/javascript; charset=utf-8"]],
+  ["/build/app.js", ["public/build/app.js", "text/javascript; charset=utf-8"]],
+  ["/build/app.js.map", ["public/build/app.js.map", "application/json; charset=utf-8"]],
   ["/schemas/0619F.schema.json", ["Documentation/SQL_to_JSON/0619F.schema.json", "application/json; charset=utf-8"]],
   ["/schemas/1601EQ-return.schema.json", ["Documentation/SQL_to_JSON/1601EQ-return.schema.json", "application/json; charset=utf-8"]],
   ["/schemas/1601FQ.schema.json", ["Documentation/SQL_to_JSON/1601FQ.schema.json", "application/json; charset=utf-8"]],
@@ -35,7 +28,7 @@ const files = new Map([
   ["/assets/coreseed-logo-white.png", ["assets/coreseed-logo-white.png", "image/png"]]
 ]);
 
-function createServer(authStore, auditStore, sapConnector, entityStore, historyStore) {
+export function createServer(authStore, auditStore, sapConnector, entityStore, historyStore) {
   // Without an initialized store the entity endpoints answer 503 instead of
   // serving an empty list that could be mistaken for "no saved entities".
   const entities = entityStore || null;
@@ -643,7 +636,7 @@ function sendJson(response, statusCode, value) {
   response.end(body);
 }
 
-if (require.main === module) {
+if (import.meta.main) {
   const authStore = createAuthStore(
     process.env.DAT_AUTH_FILE || path.join(root, "data", "users.json")
   );
@@ -676,4 +669,3 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer };

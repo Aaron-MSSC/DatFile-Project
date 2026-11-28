@@ -1,14 +1,14 @@
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const {
+import fs from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import {
   randomBytes,
   randomUUID,
-  scrypt: scryptCallback,
-  argon2: argon2Callback,
+  scrypt as scryptCallback,
+  argon2 as argon2Callback,
   timingSafeEqual,
   createHash
-} = require("node:crypto");
+} from "node:crypto";
 
 const scrypt = promisify(scryptCallback);
 const argon2Async = promisify(argon2Callback);
@@ -469,7 +469,7 @@ function hashToken(token) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-module.exports = {
+export {
   createAuthStore,
   SESSION_TTL_MS,
   validatePasswordComplexity,

@@ -1,15 +1,6 @@
 // Pure, DOM-free helpers for the converter UI (pre-flight grid, totals cards,
 // reconciliation summary). They only read converter output; they never change
 // conversion results and never compute DAT totals themselves.
-(function (root, factory) {
-  const api = factory();
-
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.DatUiHelpers = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
   // Error labels used by converter.js, mapped to the column keys its
   // `columns` result uses (findColumns / ledgerColumns).
   const ERROR_LABEL_FIELDS = [
@@ -201,16 +192,15 @@
       .join("");
   }
 
-  return {
-    ERROR_LABEL_FIELDS,
-    parseConverterErrors,
-    resolveErrorField,
-    resolveErrorColumn,
-    extractTotals,
-    countNonBlankRows,
-    buildReconciliationRows,
-    datFileFacts,
-    sapDocumentListText,
-    toCsv
-  };
-});
+export {
+  ERROR_LABEL_FIELDS,
+  parseConverterErrors,
+  resolveErrorField,
+  resolveErrorColumn,
+  extractTotals,
+  countNonBlankRows,
+  buildReconciliationRows,
+  datFileFacts,
+  sapDocumentListText,
+  toCsv
+};

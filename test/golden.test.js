@@ -1,11 +1,11 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { buildDat } = require("../converter");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { buildDat } from "../shared/converter.js";
 
-const fixtureDir = path.join(__dirname, "golden", "fixtures");
-const expectedDir = path.join(__dirname, "golden", "expected");
+const fixtureDir = path.join(import.meta.dirname, "golden", "fixtures");
+const expectedDir = path.join(import.meta.dirname, "golden", "expected");
 
 for (const file of fs.readdirSync(fixtureDir).filter((name) => name.endsWith(".json")).sort()) {
   const report = path.basename(file, ".json");

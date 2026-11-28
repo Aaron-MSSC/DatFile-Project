@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { buildDat, extractReportLayout, splitTinBranch } = require("../converter");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildDat, extractReportLayout, splitTinBranch } from "../shared/converter.js";
 
 // Synthetic BIR alphalist layouts modelled on Documentation/BIR/BIR REPORTS.
 // All TINs and names are fictitious.

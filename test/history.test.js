@@ -1,15 +1,15 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { createHash } = require("node:crypto");
-const { createConversionHistoryStore, HistoryError } = require("../history");
-const { createAuthStore } = require("../auth");
-const { createAuditStore } = require("../audit");
-const { createServer } = require("../server");
-const { buildDat } = require("../converter");
-const { datFileFacts } = require("../ui-helpers");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { createConversionHistoryStore, HistoryError } from "../server/history.js";
+import { createAuthStore } from "../server/auth.js";
+import { createAuditStore } from "../server/audit.js";
+import { createServer } from "../server/server.js";
+import { buildDat } from "../shared/converter.js";
+import { datFileFacts } from "../shared/ui-helpers.js";
 
 const AGENT = { tin: "987654321", branch: "3333", rdo: "143", name: "CONDE CRISTINA MONDELO" };
 const PAYEE_TIN = "123456789";

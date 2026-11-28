@@ -1,4 +1,13 @@
-(function () {
+import { DatAuth } from "./auth-client.js";
+import * as DatConverter from "../shared/converter.js";
+import * as DatSourceAdapters from "../shared/source-adapters.js";
+import * as DatSapWithholding from "../shared/sap-withholding.js";
+import * as DatUiHelpers from "../shared/ui-helpers.js";
+import * as Autofill from "../shared/agent-autofill.js";
+
+// SheetJS is loaded by its own <script> tag (vendor/xlsx.full.min.js), not bundled.
+const XLSX = globalThis.XLSX;
+
   const form = document.getElementById("converter-form");
   const fileInput = document.getElementById("workbook-file");
   const dropzone = document.getElementById("dropzone");
@@ -17,7 +26,6 @@
     rdo: document.getElementById("agent-rdo"),
     name: document.getElementById("agent-name")
   };
-  const Autofill = window.DatAgentAutofill;
   const agentEntityInput = document.getElementById("agent-entity");
   const agentEntityOptions = document.getElementById("agent-entity-options");
   const agentEntityHint = document.getElementById("agent-entity-hint");
@@ -893,8 +901,8 @@
   }
 
   function refreshHistoryViews() {
-    if (window.DatAuth && window.DatAuth.refreshRecentExports) {
-      window.DatAuth.refreshRecentExports();
+    if (DatAuth && DatAuth.refreshRecentExports) {
+      DatAuth.refreshRecentExports();
     }
   }
 
@@ -1538,7 +1546,7 @@
   }
 
   function buildExportRecord(result, bytes, saved) {
-    const user = window.DatAuth && window.DatAuth.getCurrentUser ? window.DatAuth.getCurrentUser() : null;
+    const user = DatAuth && DatAuth.getCurrentUser ? DatAuth.getCurrentUser() : null;
     return {
       generatedAt: new Date().toISOString(),
       operator: user ? user.name : "",
@@ -1655,4 +1663,3 @@
     }
     return Object.keys(totals).length ? totals : null;
   }
-})();

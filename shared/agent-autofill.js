@@ -5,15 +5,6 @@
 // Field rules mirror converter.js buildDat so the form never accepts a value
 // the DAT generator would reject: TIN exactly 9 digits, branch code 3-4
 // digits, RDO code exactly 3 digits, registered name 1-50 characters.
-(function (root, factory) {
-  const api = factory();
-
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.DatAgentAutofill = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const FIELD_KEYS = ["tin", "branch", "rdo", "name"];
   const NAME_MAX = 50;
 
@@ -172,26 +163,25 @@
     return agent;
   }
 
-  return {
-    FIELD_KEYS,
-    NAME_MAX,
-    digitsOnly,
-    formatTin,
-    parseTinInput,
-    caretAfterDigits,
-    toSubmitValue,
-    validateField,
-    normalizeEntity,
-    fieldLabel,
-    entityKey,
-    entityLabel,
-    findByTin,
-    findByName,
-    findByLabel,
-    createState,
-    applyValues,
-    editField,
-    hasAutoFilled,
-    toAgent
-  };
-});
+export {
+  FIELD_KEYS,
+  NAME_MAX,
+  digitsOnly,
+  formatTin,
+  parseTinInput,
+  caretAfterDigits,
+  toSubmitValue,
+  validateField,
+  normalizeEntity,
+  fieldLabel,
+  entityKey,
+  entityLabel,
+  findByTin,
+  findByName,
+  findByLabel,
+  createState,
+  applyValues,
+  editField,
+  hasAutoFilled,
+  toAgent
+};

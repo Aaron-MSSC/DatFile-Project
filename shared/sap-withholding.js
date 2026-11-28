@@ -1,15 +1,5 @@
-(function (root, factory) {
-  const converter = typeof module !== "undefined" && module.exports
-    ? require("./converter")
-    : root.DatConverter;
-  const api = factory(converter);
+import * as DatConverter from "./converter.js";
 
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.DatSapWithholding = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (DatConverter) {
   /*
    * SAP Business One withholding-tax pull -> canonical buildDat source.
    *
@@ -462,14 +452,13 @@
     return problems;
   }
 
-  return {
-    CREDIT_SOURCES,
-    MAPPING_PROFILES,
-    PULL_REPORTS,
-    documentKey,
-    findProfile,
-    pullPlan,
-    reconcileDat,
-    toSource
-  };
-});
+export {
+  CREDIT_SOURCES,
+  MAPPING_PROFILES,
+  PULL_REPORTS,
+  documentKey,
+  findProfile,
+  pullPlan,
+  reconcileDat,
+  toSource
+};

@@ -8,9 +8,9 @@
 // regenerations are linked through a keyed HMAC of agent TIN + branch + form +
 // period, which cannot be reversed without the server-side key.
 
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { createHash, createHmac, randomBytes, randomUUID } = require("node:crypto");
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 const REPORT_TYPES = new Set([
   "1600VT", "1601EQ", "2550M", "2550Q",
@@ -465,7 +465,7 @@ function createConversionHistoryStore(filePath, options) {
   return new ConversionHistoryStore(filePath, options);
 }
 
-module.exports = {
+export {
   createConversionHistoryStore,
   ConversionHistoryStore,
   HistoryError,

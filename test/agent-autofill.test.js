@@ -1,14 +1,14 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const A = require("../agent-autofill");
-const { buildDat } = require("../converter");
-const { createAuthStore } = require("../auth");
-const { createAuditStore } = require("../audit");
-const { createEntityStore } = require("../entities");
-const { createServer } = require("../server");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import * as A from "../shared/agent-autofill.js";
+import { buildDat } from "../shared/converter.js";
+import { createAuthStore } from "../server/auth.js";
+import { createAuditStore } from "../server/audit.js";
+import { createEntityStore } from "../server/entities.js";
+import { createServer } from "../server/server.js";
 
 const ENTITY_A = { tin: "123456789", branch: "0000", rdo: "050", name: "ALPHA TRADING CORP" };
 const ENTITY_A2 = { tin: "123456789", branch: "0001", rdo: "050", name: "ALPHA TRADING CORP - CEBU" };

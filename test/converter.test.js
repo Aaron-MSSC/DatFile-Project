@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   buildDat,
   cleanText,
   findColumns,
@@ -8,7 +8,7 @@ const {
   getJsonSchema,
   parseExcelDate,
   validateAtcTaxRate
-} = require("../converter");
+} from "../shared/converter.js";
 
 const headers = [
   "Reporting Month",

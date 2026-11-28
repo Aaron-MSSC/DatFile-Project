@@ -1,7 +1,7 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 // User-facing strings in app.js must use real escapes (\n, ·), not
 // double-escaped ones that render as literal backslash text.
@@ -15,7 +15,9 @@ test("the double-escape detector flags only double escapes", () => {
 });
 
 test("app.js has no double-escaped newline or unicode sequences", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+  const p = path.join(import.meta.dirname, "..", "client", "app.js");
+  assert.ok(fs.existsSync(p), `${p} is missing`);
+  const source = fs.readFileSync(p, "utf8");
   const offenders = source.split(/\r?\n/)
     .map((line, index) => ({ line, number: index + 1 }))
     .filter(({ line }) => DOUBLE_ESCAPE.test(line));

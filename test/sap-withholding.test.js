@@ -1,13 +1,13 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { buildDat } = require("../converter");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildDat } from "../shared/converter.js";
+import {
   MAPPING_PROFILES,
   documentKey,
   pullPlan,
   reconcileDat,
   toSource
-} = require("../sap-withholding");
+} from "../shared/sap-withholding.js";
 
 // Fictitious SAP data. TINs, names and codes are test values only.
 const approved = MAPPING_PROFILES.map((profile) => ({ ...profile, status: "approved" }));

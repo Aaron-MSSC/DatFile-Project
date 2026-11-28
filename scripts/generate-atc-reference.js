@@ -1,9 +1,9 @@
-const fs = require("node:fs");
-const path = require("node:path");
+import fs from "node:fs";
+import path from "node:path";
 
-const root = path.resolve(__dirname, "..");
+const root = path.resolve(import.meta.dirname, "..");
 const sourcePath = path.join(root, "Documentation", "regatc.dbf");
-const outputPath = path.join(root, "atc-reference.js");
+const outputPath = path.join(root, "shared", "atc-reference.js");
 const buffer = fs.readFileSync(sourcePath);
 
 const headerLength = buffer.readUInt16LE(8);
@@ -52,16 +52,7 @@ for (let index = 0; index < recordCount; index++) {
   }
 }
 
-const generated = `(function (root, factory) {
-  const api = factory();
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.BIR_ATC_REFERENCE = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  return ${JSON.stringify([...entries.values()], null, 2)};
-});
+const generated = `export const BIR_ATC_REFERENCE = ${JSON.stringify([...entries.values()], null, 2)};
 `;
 
 fs.writeFileSync(outputPath, generated, "utf8");

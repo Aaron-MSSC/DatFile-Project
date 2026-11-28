@@ -1,14 +1,14 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
-const os = require("node:os");
-const path = require("node:path");
-const { promisify } = require("node:util");
-const { scrypt: scryptCallback, randomBytes, randomUUID } = require("node:crypto");
-const { createAuthStore } = require("../auth");
-const { createAuditStore } = require("../audit");
-const { createServer } = require("../server");
-const { createConversionHistoryStore } = require("../history");
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { scrypt as scryptCallback, randomBytes, randomUUID } from "node:crypto";
+import { createAuthStore } from "../server/auth.js";
+import { createAuditStore } from "../server/audit.js";
+import { createServer } from "../server/server.js";
+import { createConversionHistoryStore } from "../server/history.js";
 
 const scrypt = promisify(scryptCallback);
 

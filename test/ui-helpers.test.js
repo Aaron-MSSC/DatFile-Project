@@ -1,15 +1,17 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   parseConverterErrors,
   resolveErrorField,
   resolveErrorColumn,
   extractTotals,
   countNonBlankRows,
   buildReconciliationRows,
-  toCsv
-} = require("../ui-helpers");
-const { buildDat } = require("../converter");
+  toCsv,
+  datFileFacts,
+  sapDocumentListText
+} from "../shared/ui-helpers.js";
+import { buildDat } from "../shared/converter.js";
 
 test("parseConverterErrors splits general and row-level errors without dropping any", () => {
   const parsed = parseConverterErrors([
@@ -116,7 +118,6 @@ test("buildReconciliationRows holds metadata only and ends with the certificatio
 });
 
 test("datFileFacts counts records and checks line endings", () => {
-  const { datFileFacts } = require("../ui-helpers");
   assert.deepEqual(datFileFacts("H\r\nD\r\nC"), { recordCount: 3, lineEndings: "CRLF" });
   assert.deepEqual(datFileFacts("H\r\nD\r\n"), { recordCount: 2, lineEndings: "CRLF" });
   assert.deepEqual(datFileFacts("H\nD\nC"), { recordCount: 3, lineEndings: "LF" });
@@ -126,7 +127,6 @@ test("datFileFacts counts records and checks line endings", () => {
 });
 
 test("sapDocumentListText lists included documents only, sorted, without payee data", () => {
-  const { sapDocumentListText } = require("../ui-helpers");
   const text = sapDocumentListText([
     { included: true, objectType: "18", docEntry: 7, sourceHash: "b", tin: "123-456-789-0000", cardName: "ACME" },
     { included: false, objectType: "18", docEntry: 3, sourceHash: "x" },
@@ -137,7 +137,6 @@ test("sapDocumentListText lists included documents only, sorted, without payee d
 });
 
 test("buildReconciliationRows shows the Doc Control No. and DAT hash when present", () => {
-  const { buildReconciliationRows } = require("../ui-helpers");
   const rows = buildReconciliationRows({ filename: "X.DAT", docControlNo: "DCN-2026-000001", datSha256: "f".repeat(64) });
   const labels = rows.map(([label]) => label);
   assert.ok(labels.indexOf("Doc Control No.") === labels.indexOf("DAT filename") + 1);

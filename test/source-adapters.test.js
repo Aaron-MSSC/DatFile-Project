@@ -1,12 +1,12 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { buildDat, getJsonSchema } = require("../converter");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildDat, getJsonSchema } from "../shared/converter.js";
+import {
   MAPPING_PROFILES,
   SQL_JSON_FORMS,
   parseSqlJson,
   toSource
-} = require("../source-adapters");
+} from "../shared/source-adapters.js";
 
 // Fictitious 1601FQ SQL result row with every field the schema requires.
 function detail(overrides = {}) {

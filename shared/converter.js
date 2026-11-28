@@ -1,12 +1,5 @@
-(function (root, factory) {
-  const api = factory();
+import { BIR_ATC_REFERENCE } from "./atc-reference.js";
 
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.DatConverter = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const REPORTS = {
     "1600VT": {
       title: "Monthly Alphalist of Payees (MAP)",
@@ -94,9 +87,7 @@
     reportingMonth: ["reportingmonth", "returnperiod", "taxablemonth"]
   };
 
-  const ATC_REFERENCE = typeof module !== "undefined" && module.exports
-    ? require("./atc-reference")
-    : (typeof BIR_ATC_REFERENCE !== "undefined" ? BIR_ATC_REFERENCE : []);
+  const ATC_REFERENCE = BIR_ATC_REFERENCE;
   const VALID_ATC_CODES = new Set(ATC_REFERENCE.map((entry) => entry.code));
 
   const REQUIRED_COLUMNS = [
@@ -1816,8 +1807,9 @@
     }
 
     const schema = JSON_SCHEMAS[schemaId];
-    if (typeof module !== "undefined" && module.exports) {
-      return require(schema.nodePath);
+    if (typeof window === "undefined") {
+      const { readFile } = await import("node:fs/promises");
+      return JSON.parse(await readFile(new URL("../" + schema.nodePath.replace(/^\.\//, ""), import.meta.url), "utf8"));
     }
 
     const response = await fetch(schema.browserPath);
@@ -1827,24 +1819,23 @@
     return response.json();
   }
 
-  return {
-    REPORTS,
-    VALID_ATC_CODES,
-    buildDat,
-    CANONICAL_HEADERS,
-    cleanText,
-    extractReportLayout,
-    findColumns,
-    getColumnSuggestions,
-    getJsonSchema,
-    getMissingColumns,
-    getRequiredColumns,
-    levenshteinDistance,
-    normalizeHeader,
-    parseExcelDate,
-    parsePeriod,
-    parseSourcePeriod,
-    splitTinBranch,
-    validateAtcTaxRate
-  };
-});
+export {
+  REPORTS,
+  VALID_ATC_CODES,
+  buildDat,
+  CANONICAL_HEADERS,
+  cleanText,
+  extractReportLayout,
+  findColumns,
+  getColumnSuggestions,
+  getJsonSchema,
+  getMissingColumns,
+  getRequiredColumns,
+  levenshteinDistance,
+  normalizeHeader,
+  parseExcelDate,
+  parsePeriod,
+  parseSourcePeriod,
+  splitTinBranch,
+  validateAtcTaxRate
+};

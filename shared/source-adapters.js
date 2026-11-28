@@ -1,15 +1,5 @@
-(function (root, factory) {
-  const converter = typeof module !== "undefined" && module.exports
-    ? require("./converter")
-    : root.DatConverter;
-  const api = factory(converter);
+import * as DatConverter from "./converter.js";
 
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.DatSourceAdapters = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (DatConverter) {
   // Forms covered by the SQL-to-JSON contract in Documentation/SQL_to_JSON.
   const SQL_JSON_FORMS = ["0619F", "1601FQ", "2306", "2550M", "2550Q"];
   const MAX_REPORTED_ERRORS = 50;
@@ -279,12 +269,11 @@
     return result({ headers, rows, rowNumbers, profile });
   }
 
-  return {
-    MAPPING_PROFILES,
-    SQL_JSON_FORMS,
-    findProfile,
-    parseSqlJson,
-    toSource,
-    validateSqlJson
-  };
-});
+export {
+  MAPPING_PROFILES,
+  SQL_JSON_FORMS,
+  findProfile,
+  parseSqlJson,
+  toSource,
+  validateSqlJson
+};

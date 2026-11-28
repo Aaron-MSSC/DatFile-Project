@@ -1,8 +1,13 @@
 // Conversion History screen (Milestones Phase 8.2). Read-only: records can be
 // filtered, inspected, verified against a DAT file and exported, never edited.
-(function () {
+import { DatAuth } from "./auth-client.js";
+import * as DatUiHelpers from "../shared/ui-helpers.js";
+
+// Runs once at load. Without the history view there is nothing to wire up and
+// refresh() does nothing (the old global was simply left undefined).
+function setupHistory() {
   const view = document.getElementById("history-view");
-  if (!view) return;
+  if (!view) return { refresh() {} };
 
   const scopeText = document.getElementById("history-scope");
   const integrityBox = document.getElementById("history-integrity");
@@ -53,7 +58,7 @@
   let loading = false;
 
   function currentUser() {
-    return window.DatAuth && window.DatAuth.getCurrentUser ? window.DatAuth.getCurrentUser() : null;
+    return DatAuth && DatAuth.getCurrentUser ? DatAuth.getCurrentUser() : null;
   }
 
   function seesAll() {
@@ -392,7 +397,7 @@
 
   function exportCsv() {
     if (!records.length) return;
-    const csv = window.DatUiHelpers.toCsv(exportRows());
+    const csv = DatUiHelpers.toCsv(exportRows());
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -479,9 +484,12 @@
     }
   });
 
-  window.DatHistory = {
+  return {
     refresh() {
       if (!view.classList.contains("hidden")) load();
     }
   };
-})();
+}
+
+// Replaces the former global DatHistory object.
+export const DatHistory = setupHistory();
