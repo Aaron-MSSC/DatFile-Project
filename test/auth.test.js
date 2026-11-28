@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { scrypt as scryptCallback, randomBytes, randomUUID } from "node:crypto";
-import { createAuthStore } from "../server/auth.js";
-import { createAuditStore } from "../server/audit.js";
-import { createServer } from "../server/server.js";
-import { createConversionHistoryStore } from "../server/history.js";
+import { createAuthStore } from "../server/auth.ts";
+import { createAuditStore } from "../server/audit.ts";
+import { createServer } from "../server/server.ts";
+import { createConversionHistoryStore } from "../server/history.ts";
 
 const scrypt = promisify(scryptCallback);
 

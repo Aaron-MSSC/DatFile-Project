@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ConnectorError, createSapConnector, loadConnectorConfig } from "../server/sap-connector.js";
-import { createAuthStore } from "../server/auth.js";
-import { createAuditStore } from "../server/audit.js";
-import { createServer } from "../server/server.js";
+import { ConnectorError, createSapConnector, loadConnectorConfig } from "../server/sap-connector.ts";
+import { createAuthStore } from "../server/auth.ts";
+import { createAuditStore } from "../server/audit.ts";
+import { createServer } from "../server/server.ts";
 
 const env = {
   SAP_BIR_API_BASE_URL: "https://bir-api.example.test",

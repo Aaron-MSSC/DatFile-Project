@@ -19,7 +19,7 @@ const REPORT_TYPES = new Set([
 const SOURCE_MODES = new Set(["data-only", "bir-report", "sql-json", "sap-pull"]);
 const OUTCOMES = new Set(["SUCCESS", "FAILED", "BLOCKED"]);
 // Reason categories only, never free text.
-const REASONS = {
+const REASONS: Record<string, Set<string>> = {
   FAILED: new Set(["CONVERSION_ERROR"]),
   BLOCKED: new Set(["PREFLIGHT_VALIDATION", "SOURCE_BLOCKED", "RECONCILIATION_MISMATCH"])
 };
@@ -31,22 +31,108 @@ const TIN = /^\d{9}$/;
 const BRANCH = /^\d{3,5}$/;
 
 // Fixed key order for hashing. Changing it invalidates every stored hash.
-const HASHED_KEYS = [
+const HASHED_KEYS: readonly string[] = [
   "id", "sequence", "timestamp", "userId", "userEmail", "userRole",
   "sourceMode", "reportType", "period", "outcome", "reasonCategory",
   "recordCounts", "controlTotals", "reconciliation", "datFile", "source",
   "docControlNo", "subjectKey", "supersedes", "prevHash"
 ];
 
+type CountSummary = { totalRows: number; validRecords: number; errorCount: number };
+
+type ReconciliationSummary = {
+  sourceRecords: number;
+  datDetailRecords: number;
+  recordsMatch: boolean | null;
+  grandTotalMatches: boolean | null;
+  sapDocumentsMatch: boolean | null;
+};
+
+type DatFileInfo = { sha256: string; bytes: number; recordCount: number; lineEndings: string };
+
+type SourceInfo =
+  | {
+      kind: "SAP_PULL";
+      connectionName: string | null;
+      dateRange: { from: string; to: string } | null;
+      docEntryListSha256: string | null;
+      documentCount: number;
+    }
+  | { kind: "SQL_JSON"; payloadSha256: string | null }
+  | { kind: "EXCEL"; workbookSha256: string | null; worksheetName: string | null };
+
+type HistoryRecord = {
+  id: string;
+  sequence: number;
+  timestamp: string;
+  userId: string;
+  userEmail: string | null;
+  userRole: string | null;
+  sourceMode: string;
+  reportType: string;
+  period: string;
+  outcome: string;
+  reasonCategory: string | null;
+  recordCounts: CountSummary;
+  controlTotals: Record<string, number> | null;
+  reconciliation: ReconciliationSummary | null;
+  datFile: DatFileInfo | null;
+  source: SourceInfo;
+  docControlNo: string | null;
+  subjectKey: string | null;
+  supersedes: string | null;
+  prevHash: string | null;
+  hash: string;
+};
+
+type HistoryDraft = Omit<HistoryRecord, "hash">;
+
+type PresentedRecord = Omit<HistoryRecord, "subjectKey"> & { supersededBy: string | null };
+
+type HistorySubject = { agentTin: string; agentBranch: string };
+
+type SanitizedInput = {
+  sourceMode: string;
+  reportType: string;
+  period: string;
+  outcome: string;
+  reasonCategory: string | null;
+  recordCounts: CountSummary;
+  controlTotals: Record<string, number> | null;
+  reconciliation: ReconciliationSummary | null;
+  datFile: DatFileInfo | null;
+  source: SourceInfo;
+  subject: HistorySubject | null;
+};
+
+type HistoryUser = { id: string; email?: unknown; role?: unknown };
+
+type HistoryStoreOptions = { keyFilePath?: string; now?: () => Date };
+
+type AuditLike = { action?: unknown; details?: string | null; timestamp: string };
+
+// Raw request body: every field is validated against the allow-lists below
+// before use, so values are deliberately left untyped at this boundary.
+type RawBody = Record<string, any>;
+
 class HistoryError extends Error {
-  constructor(message, statusCode = 400) {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 400) {
     super(message);
     this.statusCode = statusCode;
   }
 }
 
 class ConversionHistoryStore {
-  constructor(filePath, { keyFilePath = `${filePath}.key`, now = () => new Date() } = {}) {
+  filePath: string;
+  keyFilePath: string;
+  now: () => Date;
+  records: HistoryRecord[];
+  key: Buffer | null;
+  writeQueue: Promise<unknown>;
+
+  constructor(filePath: string, { keyFilePath = `${filePath}.key`, now = () => new Date() }: HistoryStoreOptions = {}) {
     this.filePath = filePath;
     this.keyFilePath = keyFilePath;
     this.now = now;
@@ -59,14 +145,14 @@ class ConversionHistoryStore {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
     this.key = await loadOrCreateKey(this.keyFilePath);
 
-    let contents;
+    let contents: string;
     try {
       contents = await fs.readFile(this.filePath, "utf8");
     } catch (error) {
-      if (error.code === "ENOENT") return;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
     }
-    let records;
+    let records: unknown;
     try {
       records = JSON.parse(contents);
     } catch {
@@ -83,7 +169,7 @@ class ConversionHistoryStore {
    * (400) on invalid input. A persistence failure rejects, and the caller must
    * then block the download.
    */
-  async record(input, user) {
+  async record(input: unknown, user: HistoryUser | null | undefined): Promise<PresentedRecord> {
     const clean = sanitizeInput(input);
     if (!user || typeof user.id !== "string") {
       throw new HistoryError("A signed-in user is required.", 401);
@@ -94,8 +180,8 @@ class ConversionHistoryStore {
       const timestamp = this.now().toISOString();
       const subjectKey = clean.subject ? this.subjectKey(clean.subject, clean.reportType, clean.period) : null;
 
-      let supersedes = null;
-      let docControlNo = null;
+      let supersedes: string | null = null;
+      let docControlNo: string | null = null;
       if (clean.outcome === "SUCCESS") {
         docControlNo = `DCN-${timestamp.slice(0, 4)}-${String(sequence).padStart(6, "0")}`;
         if (subjectKey) {
@@ -104,7 +190,7 @@ class ConversionHistoryStore {
         }
       }
 
-      const record = {
+      const draft: HistoryDraft = {
         id: randomUUID(),
         sequence,
         timestamp,
@@ -126,7 +212,7 @@ class ConversionHistoryStore {
         supersedes,
         prevHash: previous ? previous.hash : null
       };
-      record.hash = hashRecord(record);
+      const record: HistoryRecord = Object.assign(draft, { hash: hashRecord(draft) });
 
       this.records.push(record);
       try {
@@ -139,36 +225,39 @@ class ConversionHistoryStore {
     });
   }
 
-  subjectKey(subject, reportType, period) {
-    return createHmac("sha256", this.key)
+  subjectKey(subject: HistorySubject, reportType: string, period: string): string {
+    // Non-null: initialize() always sets the key before the store is used.
+    return createHmac("sha256", this.key!)
       .update(`${subject.agentTin}|${subject.agentBranch}|${reportType}|${period}`)
       .digest("hex");
   }
 
-  latestSuccessFor(subjectKey) {
+  latestSuccessFor(subjectKey: string): HistoryRecord | null {
     for (let i = this.records.length - 1; i >= 0; i -= 1) {
-      const item = this.records[i];
+      // Non-null: i is within 0..length-1.
+      const item = this.records[i]!;
       if (item.subjectKey === subjectKey && item.outcome === "SUCCESS") return item;
     }
     return null;
   }
 
   // Supersession is derived at read time, so stored records never change.
-  supersededBy(id) {
+  supersededBy(id: string): string | null {
     const later = this.records.find((item) => item.supersedes === id);
     return later ? later.id : null;
   }
 
-  present(record) {
+  present(record: HistoryRecord): PresentedRecord {
     const { subjectKey, ...rest } = record;
     return { ...rest, supersededBy: this.supersededBy(record.id) };
   }
 
-  list(filters = {}, scopeUserId = null) {
+  list(filters: Record<string, unknown> = {}, scopeUserId: string | null = null): PresentedRecord[] {
     const f = normalizeFilters(filters);
-    const result = [];
+    const result: PresentedRecord[] = [];
     for (let i = this.records.length - 1; i >= 0; i -= 1) {
-      const item = this.records[i];
+      // Non-null: i is within 0..length-1.
+      const item = this.records[i]!;
       if (scopeUserId && item.userId !== scopeUserId) continue;
       if (f.userId && item.userId !== f.userId) continue;
       if (f.reportType && item.reportType !== f.reportType) continue;
@@ -184,24 +273,25 @@ class ConversionHistoryStore {
     return result;
   }
 
-  get(id, scopeUserId = null) {
+  get(id: string, scopeUserId: string | null = null): PresentedRecord | null {
     const item = this.records.find((record) => record.id === id);
     if (!item || (scopeUserId && item.userId !== scopeUserId)) return null;
     return this.present(item);
   }
 
   // Full supersession chain, oldest first, limited to records in scope.
-  chainFor(id, scopeUserId = null) {
-    const byId = new Map(this.records.map((record) => [record.id, record]));
+  chainFor(id: string, scopeUserId: string | null = null): PresentedRecord[] {
+    const byId = new Map(this.records.map((record): [string, HistoryRecord] => [record.id, record]));
     let start = byId.get(id);
     if (!start) return [];
-    const seen = new Set();
+    const seen = new Set<string>();
     while (start.supersedes && byId.has(start.supersedes) && !seen.has(start.id)) {
       seen.add(start.id);
-      start = byId.get(start.supersedes);
+      // Non-null: byId.has(start.supersedes) was checked in the loop condition.
+      start = byId.get(start.supersedes)!;
     }
-    const chain = [];
-    let current = start;
+    const chain: PresentedRecord[] = [];
+    let current: HistoryRecord | null | undefined = start;
     seen.clear();
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
@@ -212,7 +302,7 @@ class ConversionHistoryStore {
     return chain;
   }
 
-  findByDatHash(sha256, scopeUserId = null) {
+  findByDatHash(sha256: unknown, scopeUserId: string | null = null): PresentedRecord[] {
     const hash = String(sha256 || "").toLowerCase();
     if (!SHA256.test(hash)) {
       throw new HistoryError("sha256 must be a 64-character hexadecimal SHA-256 hash.");
@@ -224,10 +314,11 @@ class ConversionHistoryStore {
       .reverse();
   }
 
-  verifyChain() {
-    let previousHash = null;
+  verifyChain(): { ok: boolean; checked: number; brokenAt: string | null } {
+    let previousHash: string | null = null;
     for (let i = 0; i < this.records.length; i += 1) {
-      const item = this.records[i];
+      // Non-null: i is within 0..length-1.
+      const item = this.records[i]!;
       const expectedSequence = i + 1;
       if (item.prevHash !== previousHash || item.sequence !== expectedSequence || hashRecord(item) !== item.hash) {
         return { ok: false, checked: i, brokenAt: item && item.id ? item.id : null };
@@ -244,10 +335,10 @@ class ConversionHistoryStore {
    * legacy. Audit entries older than the oldest retained one (2,000 cap) are
    * not available, so history records older than that window are skipped.
    */
-  reconcileWithAudit(auditLogs) {
-    const conversions = (Array.isArray(auditLogs) ? auditLogs : [])
+  reconcileWithAudit(auditLogs: unknown) {
+    const conversions: AuditLike[] = (Array.isArray(auditLogs) ? auditLogs : [])
       .filter((entry) => entry && entry.action === "CONVERSION");
-    const ids = new Map();
+    const ids = new Map<string, number>();
     let legacy = 0;
     for (const entry of conversions) {
       const match = /(?:^|;\s*)conversionId=([0-9a-f-]{36})/.exec(entry.details || "");
@@ -255,13 +346,15 @@ class ConversionHistoryStore {
         legacy += 1;
         continue;
       }
-      ids.set(match[1], (ids.get(match[1]) || 0) + 1);
+      // Non-null: the regular expression has exactly one capture group, set whenever it matches.
+      const conversionId = match[1]!;
+      ids.set(conversionId, (ids.get(conversionId) || 0) + 1);
     }
     const known = new Set(this.records.map((record) => record.id));
     const auditWithoutHistory = [...ids.keys()].filter((id) => !known.has(id));
     const duplicateAudit = [...ids.entries()].filter(([, count]) => count > 1).map(([id]) => id);
 
-    const oldestAudit = conversions.reduce(
+    const oldestAudit = conversions.reduce<string | null>(
       (min, entry) => (!min || entry.timestamp < min ? entry.timestamp : min), null
     );
     const historyWithoutAudit = this.records
@@ -279,13 +372,13 @@ class ConversionHistoryStore {
     };
   }
 
-  serialize(operation) {
+  serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.writeQueue.then(operation);
     this.writeQueue = result.catch(() => {});
     return result;
   }
 
-  async persist() {
+  async persist(): Promise<void> {
     const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
     try {
       await fs.writeFile(temporaryPath, `${JSON.stringify(this.records, null, 2)}\n`, {
@@ -300,7 +393,7 @@ class ConversionHistoryStore {
   }
 }
 
-async function loadOrCreateKey(keyFilePath) {
+async function loadOrCreateKey(keyFilePath: string): Promise<Buffer> {
   if (process.env.DAT_HISTORY_KEY) {
     return Buffer.from(process.env.DAT_HISTORY_KEY, "utf8");
   }
@@ -311,32 +404,32 @@ async function loadOrCreateKey(keyFilePath) {
     }
     return Buffer.from(hex, "hex");
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   const key = randomBytes(32);
   await fs.writeFile(keyFilePath, `${key.toString("hex")}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
   return key;
 }
 
-function hashRecord(record) {
-  const ordered = {};
+function hashRecord(record: Record<string, unknown>): string {
+  const ordered: Record<string, unknown> = {};
   for (const key of HASHED_KEYS) ordered[key] = record[key] === undefined ? null : record[key];
   return createHash("sha256")
     .update(`${record.prevHash || ""}\n${JSON.stringify(ordered)}`)
     .digest("hex");
 }
 
-function fail(message) {
+function fail(message: string): never {
   throw new HistoryError(message);
 }
 
-function count(value) {
+function count(value: unknown): number {
   const number = Number(value);
   return Number.isInteger(number) && number >= 0 ? number : 0;
 }
 
-function sanitizeInput(input) {
-  const body = input && typeof input === "object" ? input : {};
+function sanitizeInput(input: unknown): SanitizedInput {
+  const body: RawBody = input && typeof input === "object" ? input : {};
 
   if (!SOURCE_MODES.has(body.sourceMode)) fail("sourceMode is not a supported source mode.");
   if (!REPORT_TYPES.has(body.reportType)) fail("reportType is not a supported form or report.");
@@ -345,8 +438,9 @@ function sanitizeInput(input) {
 
   let reasonCategory = null;
   if (body.outcome !== "SUCCESS") {
-    if (!REASONS[body.outcome].has(body.reasonCategory)) {
-      fail(`reasonCategory must be one of: ${[...REASONS[body.outcome]].join(", ")}.`);
+    // Non-null (both REASONS lookups below): outcome passed the OUTCOMES check above, so here it is FAILED or BLOCKED.
+    if (!REASONS[body.outcome]!.has(body.reasonCategory)) {
+      fail(`reasonCategory must be one of: ${[...REASONS[body.outcome]!].join(", ")}.`);
     }
     reasonCategory = body.reasonCategory;
   }
@@ -358,7 +452,7 @@ function sanitizeInput(input) {
     errorCount: count(counts.errorCount)
   };
 
-  const controlTotals = {};
+  const controlTotals: Record<string, number> = {};
   if (body.controlTotals && typeof body.controlTotals === "object") {
     for (const [key, value] of Object.entries(body.controlTotals).slice(0, 12)) {
       if (/^[a-z_]{1,40}$/.test(key) && Number.isFinite(Number(value))) {
@@ -368,7 +462,7 @@ function sanitizeInput(input) {
   }
 
   const rec = body.reconciliation && typeof body.reconciliation === "object" ? body.reconciliation : null;
-  const triState = (value) => (value === true || value === false ? value : null);
+  const triState = (value: unknown): boolean | null => (value === true || value === false ? value : null);
   const reconciliation = rec ? {
     sourceRecords: count(rec.sourceRecords),
     datDetailRecords: count(rec.datDetailRecords),
@@ -377,7 +471,7 @@ function sanitizeInput(input) {
     sapDocumentsMatch: triState(rec.sapDocumentsMatch)
   } : null;
 
-  let datFile = null;
+  let datFile: DatFileInfo | null = null;
   if (body.outcome === "SUCCESS") {
     const dat = body.datFile && typeof body.datFile === "object" ? body.datFile : {};
     const sha256 = String(dat.sha256 || "").toLowerCase();
@@ -391,7 +485,7 @@ function sanitizeInput(input) {
   const source = sanitizeSource(body.source, body.sourceMode, body.outcome === "SUCCESS");
 
   // Used only to derive the keyed subjectKey; never stored.
-  let subject = null;
+  let subject: HistorySubject | null = null;
   if (body.subject && typeof body.subject === "object") {
     const agentTin = String(body.subject.agentTin || "").replace(/\D/g, "");
     const agentBranch = String(body.subject.agentBranch || "").replace(/\D/g, "");
@@ -415,8 +509,8 @@ function sanitizeInput(input) {
   };
 }
 
-function sanitizeSource(input, sourceMode, required) {
-  const src = input && typeof input === "object" ? input : {};
+function sanitizeSource(input: unknown, sourceMode: string, required: boolean): SourceInfo {
+  const src: RawBody = input && typeof input === "object" ? input : {};
   const sha256 = String(src.sha256 || "").toLowerCase();
   const hash = SHA256.test(sha256) ? sha256 : null;
   if (required && !hash) fail("source.sha256 must be the SHA-256 fingerprint of the source.");
@@ -443,8 +537,8 @@ function sanitizeSource(input, sourceMode, required) {
   };
 }
 
-function normalizeFilters(filters) {
-  const value = (key, test) => {
+function normalizeFilters(filters: Record<string, unknown>) {
+  const value = (key: string, test: (v: string) => boolean): string | null => {
     const raw = filters[key];
     return typeof raw === "string" && raw && test(raw) ? raw : null;
   };
@@ -461,7 +555,7 @@ function normalizeFilters(filters) {
   };
 }
 
-function createConversionHistoryStore(filePath, options) {
+function createConversionHistoryStore(filePath: string, options?: HistoryStoreOptions): ConversionHistoryStore {
   return new ConversionHistoryStore(filePath, options);
 }
 
@@ -470,4 +564,8 @@ export {
   ConversionHistoryStore,
   HistoryError,
   hashRecord
+};
+export type {
+  HistoryRecord, PresentedRecord, HistoryUser, HistoryStoreOptions, SanitizedInput,
+  CountSummary, ReconciliationSummary, DatFileInfo, SourceInfo
 };

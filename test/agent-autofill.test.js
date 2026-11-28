@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import * as A from "../shared/agent-autofill.ts";
 import { buildDat } from "../shared/converter.ts";
-import { createAuthStore } from "../server/auth.js";
-import { createAuditStore } from "../server/audit.js";
-import { createEntityStore } from "../server/entities.js";
-import { createServer } from "../server/server.js";
+import { createAuthStore } from "../server/auth.ts";
+import { createAuditStore } from "../server/audit.ts";
+import { createEntityStore } from "../server/entities.ts";
+import { createServer } from "../server/server.ts";
 
 const ENTITY_A = { tin: "123456789", branch: "0000", rdo: "050", name: "ALPHA TRADING CORP" };
 const ENTITY_A2 = { tin: "123456789", branch: "0001", rdo: "050", name: "ALPHA TRADING CORP - CEBU" };

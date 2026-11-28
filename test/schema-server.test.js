@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "../server/server.js";
+import { createServer } from "../server/server.ts";
 
 test("serves registered JSON schemas for the browser converter", async (t) => {
   const server = createServer({});

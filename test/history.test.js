@@ -4,10 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { createConversionHistoryStore, HistoryError } from "../server/history.js";
-import { createAuthStore } from "../server/auth.js";
-import { createAuditStore } from "../server/audit.js";
-import { createServer } from "../server/server.js";
+import { createConversionHistoryStore, HistoryError } from "../server/history.ts";
+import { createAuthStore } from "../server/auth.ts";
+import { createAuditStore } from "../server/audit.ts";
+import { createServer } from "../server/server.ts";
 import { buildDat } from "../shared/converter.ts";
 import { datFileFacts } from "../shared/ui-helpers.ts";
 

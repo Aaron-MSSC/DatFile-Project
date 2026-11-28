@@ -10,7 +10,7 @@ import {
   createHash
 } from "node:crypto";
 
-const scrypt = promisify(scryptCallback);
+const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 const argon2Async = promisify(argon2Callback);
 
 const isFastTest = process.env.NODE_ENV === "test" ||
@@ -24,11 +24,49 @@ const ARGON2_PASSES = Number(process.env.ARGON2_PASSES) || (isFastTest ? 2 : 3);
 const ARGON2_PARALLELISM = 1;
 const ARGON2_TAG_LENGTH = 32;
 
-const VALID_ROLES = ["admin", "standard", "auditor"];
-const VALID_STATUSES = ["active", "disabled"];
+const VALID_ROLES: string[] = ["admin", "standard", "auditor"];
+const VALID_STATUSES: string[] = ["active", "disabled"];
+
+type StatusError = Error & { statusCode?: number };
+
+type UserRecord = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  algorithm: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: string;
+  lastLoginAt?: string | null;
+  recoveryTokenHash?: string | null;
+  recoveryExpiresAt?: number | null;
+};
+
+type PublicUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+};
+
+type Session = { userId: string; role: string; expiresAt: number };
+
+type RegisterInput = { name?: unknown; email?: unknown; password?: unknown; role?: string | null };
+type LoginInput = { email?: unknown; password?: unknown };
+type RecoveryResult = { ok: true; message: string; token?: string };
 
 class AuthStore {
-  constructor(filePath) {
+  filePath: string;
+  users: Map<string, UserRecord>;
+  sessions: Map<string, Session>;
+  writeQueue: Promise<unknown>;
+
+  constructor(filePath: string) {
     this.filePath = filePath;
     this.users = new Map();
     this.sessions = new Map();
@@ -38,11 +76,11 @@ class AuthStore {
   async initialize() {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
 
-    let contents;
+    let contents: string;
     try {
       contents = await fs.readFile(this.filePath, "utf8");
     } catch (error) {
-      if (error.code === "ENOENT") {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return;
       }
       throw error;
@@ -60,8 +98,8 @@ class AuthStore {
     }
 
     let needsPersist = false;
-    const usersList = records.map((record, index) => {
-      const user = { ...record };
+    const usersList = records.map((record, index): [string, UserRecord] => {
+      const user: UserRecord = { ...record };
       if (!user.role || !VALID_ROLES.includes(user.role)) {
         // If first user, make admin, otherwise standard
         user.role = index === 0 ? "admin" : "standard";
@@ -88,14 +126,14 @@ class AuthStore {
     }
   }
 
-  register({ name, email, password, role = null }) {
+  register({ name, email, password, role = null }: RegisterInput): Promise<PublicUser> {
     return this.serialize(async () => {
       const cleanName = typeof name === "string" ? name.trim() : "";
       const cleanEmail = normalizeEmail(email);
       validateCredentials(cleanName, cleanEmail, password);
 
       if (this.users.has(cleanEmail)) {
-        const error = new Error("An account with this email already exists.");
+        const error: StatusError = new Error("An account with this email already exists.");
         error.statusCode = 409;
         throw error;
       }
@@ -128,7 +166,7 @@ class AuthStore {
     });
   }
 
-  async login({ email, password }) {
+  async login({ email, password }: LoginInput): Promise<PublicUser | null> {
     const cleanEmail = normalizeEmail(email);
     if (!cleanEmail || typeof password !== "string" || password.length > 128) {
       return null;
@@ -143,7 +181,7 @@ class AuthStore {
     }
 
     if (user.status === "disabled") {
-      const error = new Error("This account has been disabled. Please contact an administrator.");
+      const error: StatusError = new Error("This account has been disabled. Please contact an administrator.");
       error.statusCode = 403;
       throw error;
     }
@@ -187,7 +225,7 @@ class AuthStore {
     return publicUser(user);
   }
 
-  createSession(user) {
+  createSession(user: Pick<PublicUser, "id" | "role">): string {
     const token = randomBytes(32).toString("base64url");
     this.sessions.set(hashToken(token), {
       userId: user.id,
@@ -197,7 +235,7 @@ class AuthStore {
     return token;
   }
 
-  getSession(token) {
+  getSession(token: string | null | undefined): PublicUser | null {
     if (!token) {
       return null;
     }
@@ -221,13 +259,13 @@ class AuthStore {
     return publicUser(user);
   }
 
-  deleteSession(token) {
+  deleteSession(token: string | null | undefined): void {
     if (token) {
       this.sessions.delete(hashToken(token));
     }
   }
 
-  invalidateUserSessions(userId) {
+  invalidateUserSessions(userId: string | null | undefined): void {
     if (!userId) return;
     for (const [key, session] of this.sessions.entries()) {
       if (session.userId === userId) {
@@ -236,26 +274,26 @@ class AuthStore {
     }
   }
 
-  listUsers() {
+  listUsers(): PublicUser[] {
     return [...this.users.values()].map(publicUser);
   }
 
-  getUserById(userId) {
+  getUserById(userId: string): PublicUser | null {
     const user = [...this.users.values()].find((record) => record.id === userId);
     return user ? publicUser(user) : null;
   }
 
-  updateUserRole(userId, newRole) {
+  updateUserRole(userId: string, newRole: string): Promise<PublicUser> {
     return this.serialize(async () => {
       if (!VALID_ROLES.includes(newRole)) {
-        const error = new Error(`Role must be one of: ${VALID_ROLES.join(", ")}`);
+        const error: StatusError = new Error(`Role must be one of: ${VALID_ROLES.join(", ")}`);
         error.statusCode = 400;
         throw error;
       }
 
       const user = [...this.users.values()].find((record) => record.id === userId);
       if (!user) {
-        const error = new Error("User not found.");
+        const error: StatusError = new Error("User not found.");
         error.statusCode = 404;
         throw error;
       }
@@ -266,17 +304,17 @@ class AuthStore {
     });
   }
 
-  setUserStatus(userId, status) {
+  setUserStatus(userId: string, status: string): Promise<PublicUser> {
     return this.serialize(async () => {
       if (!VALID_STATUSES.includes(status)) {
-        const error = new Error(`Status must be one of: ${VALID_STATUSES.join(", ")}`);
+        const error: StatusError = new Error(`Status must be one of: ${VALID_STATUSES.join(", ")}`);
         error.statusCode = 400;
         throw error;
       }
 
       const user = [...this.users.values()].find((record) => record.id === userId);
       if (!user) {
-        const error = new Error("User not found.");
+        const error: StatusError = new Error("User not found.");
         error.statusCode = 404;
         throw error;
       }
@@ -291,13 +329,13 @@ class AuthStore {
     });
   }
 
-  adminResetPassword(userId, newPassword) {
+  adminResetPassword(userId: string, newPassword: unknown): Promise<PublicUser> {
     return this.serialize(async () => {
       validatePasswordComplexity(newPassword);
 
       const user = [...this.users.values()].find((record) => record.id === userId);
       if (!user) {
-        const error = new Error("User not found.");
+        const error: StatusError = new Error("User not found.");
         error.statusCode = 404;
         throw error;
       }
@@ -314,7 +352,7 @@ class AuthStore {
     });
   }
 
-  requestRecovery(email) {
+  requestRecovery(email: unknown): Promise<RecoveryResult> {
     return this.serialize(async () => {
       const cleanEmail = normalizeEmail(email);
       const user = this.users.get(cleanEmail);
@@ -336,14 +374,14 @@ class AuthStore {
     });
   }
 
-  resetPasswordWithRecovery(email, token, newPassword) {
+  resetPasswordWithRecovery(email: unknown, token: string, newPassword: unknown): Promise<PublicUser> {
     return this.serialize(async () => {
       const cleanEmail = normalizeEmail(email);
       validatePasswordComplexity(newPassword);
 
       const user = this.users.get(cleanEmail);
       if (!user || !user.recoveryTokenHash || !user.recoveryExpiresAt) {
-        const error = new Error("Invalid or expired recovery token.");
+        const error: StatusError = new Error("Invalid or expired recovery token.");
         error.statusCode = 400;
         throw error;
       }
@@ -352,7 +390,7 @@ class AuthStore {
         user.recoveryTokenHash = null;
         user.recoveryExpiresAt = null;
         await this.persist(this.users);
-        const error = new Error("Recovery token has expired. Please request a new one.");
+        const error: StatusError = new Error("Recovery token has expired. Please request a new one.");
         error.statusCode = 400;
         throw error;
       }
@@ -360,7 +398,7 @@ class AuthStore {
       const expected = Buffer.from(user.recoveryTokenHash, "hex");
       const actual = Buffer.from(hashToken(token), "hex");
       if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
-        const error = new Error("Invalid recovery token.");
+        const error: StatusError = new Error("Invalid recovery token.");
         error.statusCode = 400;
         throw error;
       }
@@ -379,13 +417,13 @@ class AuthStore {
     });
   }
 
-  serialize(operation) {
+  serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.writeQueue.then(operation);
     this.writeQueue = result.catch(() => {});
     return result;
   }
 
-  async persist(users) {
+  async persist(users: Map<string, UserRecord>): Promise<void> {
     const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
     const records = [...users.values()];
     try {
@@ -401,7 +439,7 @@ class AuthStore {
   }
 }
 
-async function hashPasswordArgon2id(password, salt) {
+async function hashPasswordArgon2id(password: string, salt: Buffer): Promise<Buffer> {
   return argon2Async("argon2id", {
     message: Buffer.from(password, "utf8"),
     nonce: salt,
@@ -412,17 +450,17 @@ async function hashPasswordArgon2id(password, salt) {
   });
 }
 
-function createAuthStore(filePath) {
+function createAuthStore(filePath: string): AuthStore {
   return new AuthStore(filePath);
 }
 
-function normalizeEmail(email) {
+function normalizeEmail(email: unknown): string {
   return typeof email === "string" ? email.trim().toLowerCase() : "";
 }
 
-function validatePasswordComplexity(password) {
+function validatePasswordComplexity(password: unknown): asserts password is string {
   if (typeof password !== "string" || password.length < 12 || password.length > 128) {
-    const error = new Error("Password must be between 12 and 128 characters.");
+    const error: StatusError = new Error("Password must be between 12 and 128 characters.");
     error.statusCode = 400;
     throw error;
   }
@@ -431,7 +469,7 @@ function validatePasswordComplexity(password) {
   const hasNumber = /[0-9]/.test(password);
   const hasSymbol = /[^A-Za-z0-9]/.test(password);
   if (!hasUpper || !hasLower || !hasNumber || !hasSymbol) {
-    const error = new Error(
+    const error: StatusError = new Error(
       "Password must include uppercase, lowercase, numbers, and symbols."
     );
     error.statusCode = 400;
@@ -439,21 +477,21 @@ function validatePasswordComplexity(password) {
   }
 }
 
-function validateCredentials(name, email, password) {
+function validateCredentials(name: string, email: string, password: unknown): asserts password is string {
   if (!name || name.length > 80) {
-    const error = new Error("Enter a name between 1 and 80 characters.");
+    const error: StatusError = new Error("Enter a name between 1 and 80 characters.");
     error.statusCode = 400;
     throw error;
   }
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    const error = new Error("Enter a valid email address.");
+    const error: StatusError = new Error("Enter a valid email address.");
     error.statusCode = 400;
     throw error;
   }
   validatePasswordComplexity(password);
 }
 
-function publicUser(user) {
+function publicUser(user: UserRecord): PublicUser {
   return {
     id: user.id,
     name: user.name,
@@ -465,7 +503,7 @@ function publicUser(user) {
   };
 }
 
-function hashToken(token) {
+function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
@@ -476,3 +514,4 @@ export {
   VALID_ROLES,
   VALID_STATUSES
 };
+export type { AuthStore, UserRecord, PublicUser, Session, RegisterInput, LoginInput, RecoveryResult, StatusError };

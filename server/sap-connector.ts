@@ -12,11 +12,49 @@ const DEFAULT_SCOPE = "documents.read";
 const REQUEST_TIMEOUT_MS = 60000;
 const TOKEN_EXPIRY_MARGIN_MS = 60000;
 
+type ConnectorErrorKind = "config" | "auth" | "unavailable" | "request" | "limit" | "response";
+
+type ConnectorConfig = {
+  configured: boolean;
+  connectionName: string;
+  errors: string[];
+  // The fields below are absent when no SAP setting is present at all.
+  baseUrl?: string | null;
+  tokenUrl?: string | null;
+  clientId?: string;
+  clientSecret?: string;
+  scope?: string;
+  audience?: string;
+  devNoAuth?: boolean;
+};
+
+type ConnectorEnv = Record<string, string | undefined>;
+
+type SapConnectorOptions = { fetchImpl?: typeof fetch; now?: () => number };
+
+// Same shape pullPlan returns when planning succeeds.
+type PullPlanOk = Extract<ReturnType<typeof pullPlan>, { sources: string[] }>;
+
+// Parsed JSON from the integration service. Shapes are checked in
+// pullWithholding before use; leaf values stay unknown.
+type SapCodesResponse = { codes: unknown[]; companyDB?: string };
+type SapListingResponse = {
+  source: string;
+  objectType?: unknown;
+  direction?: unknown;
+  from?: unknown;
+  to?: unknown;
+  scannedCount?: unknown;
+  documentCount?: unknown;
+  companyDB?: string;
+  documents: unknown[];
+};
+
 class ConnectorError extends Error {
-  /**
-   * @param {"config"|"auth"|"unavailable"|"request"|"limit"|"response"} kind
-   */
-  constructor(kind, message, statusCode = 502) {
+  kind: ConnectorErrorKind;
+  statusCode: number;
+
+  constructor(kind: ConnectorErrorKind, message: string, statusCode = 502) {
     super(message);
     this.name = "ConnectorError";
     this.kind = kind;
@@ -26,13 +64,18 @@ class ConnectorError extends Error {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-function parseHttpsUrl(value, label, errors, { allowLoopbackHttp = false } = {}) {
+function parseHttpsUrl(
+  value: unknown,
+  label: string,
+  errors: string[],
+  { allowLoopbackHttp = false }: { allowLoopbackHttp?: boolean } = {}
+): URL | null {
   const raw = String(value ?? "").trim();
   if (!raw) {
     errors.push(`${label} is not set.`);
     return null;
   }
-  let url;
+  let url: URL;
   try {
     url = new URL(raw);
   } catch {
@@ -65,8 +108,8 @@ function parseHttpsUrl(value, label, errors, { allowLoopbackHttp = false } = {})
  *                              id/secret) for a service that does not yet
  *                              validate tokens; refused when NODE_ENV=production
  */
-function loadConnectorConfig(env = process.env) {
-  const errors = [];
+function loadConnectorConfig(env: ConnectorEnv = process.env): ConnectorConfig {
+  const errors: string[] = [];
   const anySet = ["SAP_BIR_API_BASE_URL", "SAP_BIR_API_TOKEN_URL", "SAP_BIR_API_CLIENT_ID"]
     .some((key) => String(env[key] ?? "").trim());
   const connectionName = String(env.SAP_BIR_API_CONNECTION ?? "").trim().slice(0, 80) || "SAP Business One";
@@ -85,7 +128,7 @@ function loadConnectorConfig(env = process.env) {
     errors.push("SAP_BIR_API_DEV_NO_AUTH is not allowed when NODE_ENV=production.");
   }
 
-  let tokenUrl = null;
+  let tokenUrl: URL | null = null;
   const clientId = String(env.SAP_BIR_API_CLIENT_ID ?? "").trim();
   const clientSecret = String(env.SAP_BIR_API_CLIENT_SECRET ?? "");
   if (!devNoAuth) {
@@ -108,8 +151,8 @@ function loadConnectorConfig(env = process.env) {
   };
 }
 
-function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.now } = {}) {
-  let cachedToken = null;
+function createSapConnector(config: ConnectorConfig, { fetchImpl = globalThis.fetch, now = Date.now }: SapConnectorOptions = {}) {
+  let cachedToken: { value: string; expiresAt: number } | null = null;
 
   function assertConfigured() {
     if (!config || !config.configured) {
@@ -121,11 +164,11 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
     }
   }
 
-  async function send(url, init) {
+  async function send(url: string, init: RequestInit): Promise<Response> {
     try {
       return await fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (error) {
-      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+      const timedOut = (error as Error | undefined)?.name === "TimeoutError" || (error as Error | undefined)?.name === "AbortError";
       throw new ConnectorError(
         "unavailable",
         timedOut
@@ -136,10 +179,10 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
     }
   }
 
-  let pendingToken = null;
+  let pendingToken: Promise<string | null> | null = null;
 
   // Concurrent callers share one token request.
-  function getToken(forceRefresh = false) {
+  function getToken(forceRefresh = false): Promise<string | null> {
     if (config.devNoAuth) return Promise.resolve(null);
     if (!forceRefresh && cachedToken && cachedToken.expiresAt > now()) {
       return Promise.resolve(cachedToken.value);
@@ -152,16 +195,18 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
     return pendingToken;
   }
 
-  async function requestToken() {
+  async function requestToken(): Promise<string> {
+    // Non-null (clientId, clientSecret, scope, tokenUrl): requestToken only runs
+    // when devNoAuth is off, and a configured, non-devNoAuth config always has them.
     const form = new URLSearchParams({
       grant_type: "client_credentials",
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      scope: config.scope
+      client_id: config.clientId!,
+      client_secret: config.clientSecret!,
+      scope: config.scope!
     });
     if (config.audience) form.set("audience", config.audience);
 
-    const response = await send(config.tokenUrl, {
+    const response = await send(config.tokenUrl!, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: form.toString()
@@ -173,7 +218,7 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
         502
       );
     }
-    let body;
+    let body: any;
     try {
       body = await response.json();
     } catch {
@@ -190,13 +235,15 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
     return cachedToken.value;
   }
 
-  async function getJson(pathAndQuery) {
+  // Returns parsed JSON, untyped on purpose; callers check the shape.
+  async function getJson(pathAndQuery: string): Promise<any> {
     assertConfigured();
-    const url = new URL(pathAndQuery, config.baseUrl).href;
+    // Non-null: assertConfigured() guarantees a configured config, which has a base URL.
+    const url = new URL(pathAndQuery, config.baseUrl!).href;
 
     for (let attempt = 1; ; attempt += 1) {
       const token = await getToken(attempt > 1);
-      const headers = { Accept: "application/json" };
+      const headers: Record<string, string> = { Accept: "application/json" };
       if (token) headers.Authorization = `Bearer ${token}`;
       const response = await send(url, { method: "GET", headers });
 
@@ -212,7 +259,7 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
         }
       }
 
-      let problem = null;
+      let problem: any = null;
       try {
         problem = await response.json();
       } catch {
@@ -240,12 +287,12 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
     }
   }
 
-  function listDocuments(source, from, to) {
+  function listDocuments(source: string, from: string, to: string): Promise<SapListingResponse> {
     const query = new URLSearchParams({ source, from, to });
     return getJson(`api/v2/withholding-tax/documents?${query}`);
   }
 
-  function listCodes() {
+  function listCodes(): Promise<SapCodesResponse> {
     return getJson("api/v2/withholding-tax/codes");
   }
 
@@ -253,9 +300,10 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
    * Pulls every SAP source needed for one report and period. Any failure
    * rejects the whole pull, so no partial data is ever returned.
    */
-  async function pullWithholding({ reportType, period }) {
+  async function pullWithholding({ reportType, period }: { reportType?: string; period?: unknown }) {
     assertConfigured();
-    const plan = pullPlan(reportType, period);
+    // Cast: pullPlan returns a failure shape ({ errors } only) solely when errors is non-empty, which is handled just below.
+    const plan = pullPlan(reportType, period) as PullPlanOk;
     if (plan.errors.length) {
       throw new ConnectorError("request", plan.errors.join(" "), 400);
     }
@@ -299,3 +347,7 @@ function createSapConnector(config, { fetchImpl = globalThis.fetch, now = Date.n
 }
 
 export { ConnectorError, createSapConnector, loadConnectorConfig };
+export type { ConnectorConfig, ConnectorEnv, SapConnectorOptions, ConnectorErrorKind, SapConnector };
+
+// The object createSapConnector returns.
+type SapConnector = ReturnType<typeof createSapConnector>;

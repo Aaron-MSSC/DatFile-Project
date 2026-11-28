@@ -10,9 +10,9 @@
   "scripts": {
     "build:client": "esbuild client/main.js --bundle --format=iife --target=es2022 --sourcemap --external:node:* --log-override:empty-import-meta=silent --outfile=public/build/app.js",
     "prestart": "npm run build:client",
-    "start": "node server/server.js",
+    "start": "node server/server.ts",
     "prestart:dev": "npm run build:client",
-    "start:dev": "node --env-file-if-exists=.env server/server.js",
+    "start:dev": "node --env-file-if-exists=.env server/server.ts",
     "pretest": "npm run build:client",
     "test": "node --test",
     "generate:atc": "node scripts/generate-atc-reference.js",

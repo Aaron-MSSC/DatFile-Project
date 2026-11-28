@@ -1,15 +1,27 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { createAuthStore, SESSION_TTL_MS } from "./auth.js";
-import { createAuditStore } from "./audit.js";
-import { ConnectorError, createSapConnector, loadConnectorConfig } from "./sap-connector.js";
-import { createEntityStore } from "./entities.js";
-import { createConversionHistoryStore, HistoryError } from "./history.js";
+import { createAuthStore, SESSION_TTL_MS } from "./auth.ts";
+import type { AuthStore, PublicUser, StatusError } from "./auth.ts";
+import { createAuditStore } from "./audit.ts";
+import type { AuditStore } from "./audit.ts";
+import { ConnectorError, createSapConnector, loadConnectorConfig } from "./sap-connector.ts";
+import type { ConnectorConfig, SapConnector } from "./sap-connector.ts";
+import { createEntityStore } from "./entities.ts";
+import type { EntityStore } from "./entities.ts";
+import { createConversionHistoryStore, HistoryError } from "./history.ts";
+import type { ConversionHistoryStore } from "./history.ts";
+
+// The SAP connector settings and the connector built from them.
+type SapBundle = { config: ConnectorConfig; connector: SapConnector };
+
+// Parsed request body. readJsonBody guarantees a JSON object; the stores
+// validate every field they use, so values stay untyped at this boundary.
+type JsonBody = Record<string, any>;
 
 const root = path.resolve(import.meta.dirname, "..");
 const SESSION_COOKIE = "dat_converter_session";
-const files = new Map([
+const files = new Map<string, [string, string]>([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
@@ -28,7 +40,13 @@ const files = new Map([
   ["/assets/coreseed-logo-white.png", ["assets/coreseed-logo-white.png", "image/png"]]
 ]);
 
-export function createServer(authStore, auditStore, sapConnector, entityStore, historyStore) {
+export function createServer(
+  authStore?: AuthStore | null,
+  auditStore?: AuditStore | null,
+  sapConnector?: SapBundle | null,
+  entityStore?: EntityStore | null,
+  historyStore?: ConversionHistoryStore | null
+): http.Server {
   // Without an initialized store the entity endpoints answer 503 instead of
   // serving an empty list that could be mistaken for "no saved entities".
   const entities = entityStore || null;
@@ -48,11 +66,12 @@ export function createServer(authStore, auditStore, sapConnector, entityStore, h
 
   return http.createServer(async (request, response) => {
     try {
-      let requestUrl;
+      let requestUrl: URL;
       try {
-        requestUrl = new URL(request.url, "http://localhost");
+        // Non-null: request.url is always set on a request received by an http.Server.
+        requestUrl = new URL(request.url!, "http://localhost");
       } catch {
-        const error = new Error("Invalid request URL.");
+        const error: StatusError = new Error("Invalid request URL.");
         error.statusCode = 400;
         throw error;
       }
@@ -91,7 +110,7 @@ export function createServer(authStore, auditStore, sapConnector, entityStore, h
 
         fs.createReadStream(filePath).pipe(response);
       });
-    } catch (error) {
+    } catch (error: any) {
       if (response.headersSent) {
         response.destroy(error);
         return;
@@ -109,7 +128,16 @@ export function createServer(authStore, auditStore, sapConnector, entityStore, h
   });
 }
 
-async function handleApiRequest(request, response, requestUrl, store, audit, sap, entities, history) {
+async function handleApiRequest(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  requestUrl: URL,
+  store: AuthStore,
+  audit: AuditStore,
+  sap: SapBundle,
+  entities: EntityStore | null,
+  history: ConversionHistoryStore | null
+): Promise<void> {
   const pathname = requestUrl.pathname;
   writeSecurityHeaders(response);
   response.setHeader("Cache-Control", "no-store");
@@ -198,7 +226,7 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
   if (pathname === "/api/auth/recover-reset" && request.method === "POST") {
     const body = await readJsonBody(request);
     if (!body.email || !body.recoveryToken || !body.newPassword) {
-      const error = new Error("Email, recovery token, and new password are required.");
+      const error: StatusError = new Error("Email, recovery token, and new password are required.");
       error.statusCode = 400;
       throw error;
     }
@@ -255,7 +283,8 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
   const userPatchMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
   if (userPatchMatch && request.method === "PATCH") {
     const admin = requireAuth(request, store, ["admin"]);
-    const targetUserId = userPatchMatch[1];
+    // Non-null: the pattern has one capture group, set whenever it matches.
+    const targetUserId = userPatchMatch[1]!;
     const body = await readJsonBody(request);
     let updated = null;
 
@@ -292,10 +321,11 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
   const userResetMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/reset-password$/);
   if (userResetMatch && request.method === "POST") {
     const admin = requireAuth(request, store, ["admin"]);
-    const targetUserId = userResetMatch[1];
+    // Non-null: the pattern has one capture group, set whenever it matches.
+    const targetUserId = userResetMatch[1]!;
     const body = await readJsonBody(request);
     if (!body.newPassword) {
-      const error = new Error("newPassword is required.");
+      const error: StatusError = new Error("newPassword is required.");
       error.statusCode = 400;
       throw error;
     }
@@ -360,7 +390,7 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
     const reportType = typeof body.reportType === "string" ? body.reportType.slice(0, 10) : "";
     const period = typeof body.period === "string" ? body.period.slice(0, 7) : "";
     const connectionName = sap?.config?.connectionName || "SAP Business One";
-    const auditDetails = (outcome) =>
+    const auditDetails = (outcome: string) =>
       `connector=SAPB1; connection=${connectionName}; period=${period}; ${outcome}`;
 
     try {
@@ -433,7 +463,14 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
   sendJson(response, 404, { error: "Not found." });
 }
 
-async function handleHistoryRequest(request, response, requestUrl, store, audit, history) {
+async function handleHistoryRequest(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  requestUrl: URL,
+  store: AuthStore,
+  audit: AuditStore,
+  history: ConversionHistoryStore | null
+): Promise<void> {
   const pathname = requestUrl.pathname;
   const user = requireAuth(request, store);
   if (!history) {
@@ -456,7 +493,7 @@ async function handleHistoryRequest(request, response, requestUrl, store, audit,
     let record;
     try {
       record = await history.record(body, user);
-    } catch (error) {
+    } catch (error: any) {
       if (error instanceof HistoryError) {
         sendJson(response, error.statusCode, { error: error.message });
         return;
@@ -522,7 +559,8 @@ async function handleHistoryRequest(request, response, requestUrl, store, audit,
 
   const match = pathname.match(/^\/api\/conversions\/([0-9a-f-]{36})$/);
   if (match) {
-    const record = history.get(match[1], scope);
+    // Non-null: the pattern has one capture group, set whenever it matches.
+    const record = history.get(match[1]!, scope);
     if (!record) {
       sendJson(response, 404, { error: "Conversion not found." });
       return;
@@ -534,36 +572,36 @@ async function handleHistoryRequest(request, response, requestUrl, store, audit,
   sendJson(response, 404, { error: "Not found." });
 }
 
-function requireAuth(request, store, allowedRoles = null) {
+function requireAuth(request: http.IncomingMessage, store: AuthStore, allowedRoles: string[] | null = null): PublicUser {
   const token = getCookie(request, SESSION_COOKIE);
   const user = store.getSession(token);
   if (!user) {
-    const error = new Error("Authentication required.");
+    const error: StatusError = new Error("Authentication required.");
     error.statusCode = 401;
     throw error;
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    const error = new Error("You do not have permission to access this resource.");
+    const error: StatusError = new Error("You do not have permission to access this resource.");
     error.statusCode = 403;
     throw error;
   }
   return user;
 }
 
-function readJsonBody(request) {
-  return new Promise((resolve, reject) => {
+function readJsonBody(request: http.IncomingMessage): Promise<JsonBody> {
+  return new Promise<JsonBody>((resolve, reject) => {
     let body = "";
     let tooLarge = false;
 
     request.setEncoding("utf8");
-    request.on("data", (chunk) => {
+    request.on("data", (chunk: string) => {
       if (tooLarge) {
         return;
       }
       body += chunk;
       if (Buffer.byteLength(body) > 16384) {
         tooLarge = true;
-        const error = new Error("Request body is too large.");
+        const error: StatusError = new Error("Request body is too large.");
         error.statusCode = 413;
         reject(error);
         request.resume();
@@ -580,7 +618,7 @@ function readJsonBody(request) {
         }
         resolve(value);
       } catch {
-        const error = new Error("Request body must be a valid JSON object.");
+        const error: StatusError = new Error("Request body must be a valid JSON object.");
         error.statusCode = 400;
         reject(error);
       }
@@ -589,13 +627,13 @@ function readJsonBody(request) {
   });
 }
 
-function getCookie(request, name) {
+function getCookie(request: http.IncomingMessage, name: string): string {
   const cookies = request.headers.cookie ? request.headers.cookie.split(";") : [];
   const cookie = cookies.find((item) => item.trim().startsWith(`${name}=`));
   return cookie ? cookie.trim().slice(name.length + 1) : "";
 }
 
-function createSessionCookie(token) {
+function createSessionCookie(token: string): string {
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
   const parts = [
     `${SESSION_COOKIE}=${token}`,
@@ -610,7 +648,7 @@ function createSessionCookie(token) {
   return parts.join("; ");
 }
 
-function clearSessionCookie(response) {
+function clearSessionCookie(response: http.ServerResponse): void {
   const parts = [`${SESSION_COOKIE}=`, "Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
   if (process.env.NODE_ENV === "production") {
     parts.push("Secure");
@@ -618,7 +656,7 @@ function clearSessionCookie(response) {
   response.setHeader("Set-Cookie", parts.join("; "));
 }
 
-function writeSecurityHeaders(response) {
+function writeSecurityHeaders(response: http.ServerResponse): void {
   response.setHeader(
     "Content-Security-Policy",
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -627,7 +665,7 @@ function writeSecurityHeaders(response) {
   response.setHeader("Referrer-Policy", "no-referrer");
 }
 
-function sendJson(response, statusCode, value) {
+function sendJson(response: http.ServerResponse, statusCode: number, value: unknown): void {
   const body = JSON.stringify(value);
   response.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
