@@ -23,11 +23,32 @@ The interface follows the CoreSeed look (sidebar navigation, breadcrumb top bar,
 
 1. **Select form**: choose the BIR report or book of accounts.
 2. **Upload & worksheet**: choose the source mode and file (or pull from SAP) and the worksheet.
-3. **Metadata**: the return period and the withholding agent's TIN, branch, RDO and registered name.
+3. **Metadata**: the return period and the withholding agent's TIN, branch, RDO and registered name. See *Withholding-agent auto-fill* below.
 4. **Pre-flight review**: a dry run of the same `buildDat` call that conversion uses. Summary cards show total rows, valid records, errors flagged and control totals. Control totals appear only once there are no errors. The data grid shows every row, 50 per page, with error rows and cells highlighted. The Issues list shows every error; click an issue to jump to its row. **Generate DAT file** stays disabled while any error remains. Leaving this step with errors still flagged writes one `FAILED` audit entry per visit (counts only, `details: preflight blocked`).
 5. **Export**: the DAT file, named `<TIN><Branch><MMYYYY><Form>.DAT`, plus a reconciliation summary as CSV, Excel, or PDF (via the browser's print dialog). The summary holds record counts, control totals and file details only, with no payee data. It is not a BIR compliance certification.
 
 Display-only helpers (error parsing, totals extraction, summary rows) live in `ui-helpers.js` and do not change conversion output.
+
+### Conversion history (Phase 8)
+
+Every conversion attempt is recorded by `POST /api/conversions` in `data/conversion-history.json` (override with `DAT_HISTORY_FILE`). The record is saved **before** the DAT download is released. If it cannot be saved, the browser does not offer the file. Failed and blocked attempts are recorded too, with a reason category (`PREFLIGHT_VALIDATION`, `SOURCE_BLOCKED`, `CONVERSION_ERROR` or `RECONCILIATION_MISMATCH`). Each record gets one `CONVERSION` audit entry that carries its `conversionId`. The old `POST /api/audit/conversion` endpoint now returns 410.
+
+- **Contents**: user and role, source mode, form, period, outcome, record counts, control totals, reconciliation result, and the DAT fingerprint (SHA-256, bytes, line count, line-ending check). The source fingerprint is the workbook or JSON SHA-256 plus the worksheet name, or for an SAP pull the connection, date range and SHA-256 of the included `objectType:DocEntry:sourceHash` list. Successful conversions get a Doc Control No. (`DCN-YYYY-NNNNNN`), which is also shown on the reconciliation summary.
+- **Privacy**: payee data, the agent TIN and branch, and the DAT filename are not stored. A later success for the same agent, form and period supersedes the earlier one, linked through an HMAC keyed by `data/conversion-history.json.key` (created on first start, or set with `DAT_HISTORY_KEY`). Keep the key with the history file, because without it supersession links cannot be rebuilt.
+- **Integrity**: records are append-only and hash-chained. A corrupt history file stops start-up. Administrators and Auditors see the chain check and the history-to-audit reconciliation on the Conversion History screen (`GET /api/conversions/integrity`).
+- **Screen**: *Conversion History* has filters (date range, form, period, user, source, outcome), a detail view with the supersession chain, **Verify a DAT file** (the file is hashed in the browser and never uploaded), and CSV and PDF export. Standard Users see their own records. Administrators and Auditors see all records.
+- **Limitation**: the DAT file is generated in the browser, so the server stores the hash the browser reports. It cannot recompute that hash itself.
+
+### Withholding-agent auto-fill
+
+Step 3 can fill the four agent fields from a **saved entity**. Entities are stored in `data/entities.json` (override with `DAT_ENTITIES_FILE`) and served by `GET/POST /api/entities` to Administrators and Standard Users. A save adds or updates the record keyed by TIN + branch code. The audit trail records only `ENTITY_CREATED` / `ENTITY_UPDATED`, never the TIN or name.
+
+- **Auto-fill**: choose an entity under *Saved entity* (search by name or TIN), or type a TIN (plus branch code when that TIN has several branches) or an exact registered name that matches one saved entity.
+- **Manual override**: all four fields stay editable. Choosing an entity from the picker replaces every field. A typed TIN or name match, or details read from the source file, never overwrite a value you typed. Source-file details fill blank fields only.
+- **Indicators**: auto-filled fields show an *Auto* badge and a tinted background, and a banner names where the values came from. **Clear fields** empties all four fields for manual entry.
+- **Formatting and validation** (same rules as `buildDat`): TIN is shown as `XXX-XXX-XXX` and sent as 9 digits. Pasting `XXX-XXX-XXX-BBBB` splits the branch code into its field. Branch code must be 3–4 digits, RDO code exactly 3 digits, and the registered name 1–50 characters. Invalid fields are flagged on blur and block **Next**.
+
+Pure logic lives in `agent-autofill.js`, the store in `entities.js`.
 
 ## Source modes
 
@@ -50,7 +71,7 @@ Upload an `.xlsx` workbook in data-only form: use one header row followed by the
 
 - The header row is the first row that names all of these headings (the `(n)` column numbers and dash rules are ignored): Taxpayer Identification No., Corporation (Registered Name), Individual (Last Name, First Name, Middle Name), ATC Code, Amount of Income Payment, Tax Rate and Amount of Tax Withheld. Merged heading cells are supported.
 - Detail rows run from below the header to the first `Grand Total`, `END OF REPORT` or `Printed:` row. Blank rows are ignored and counted; footer rows are not treated as data.
-- The withholding agent TIN, branch and name in the title block pre-fill the Metadata step (step 3). The operator still confirms them, and values already typed are never overwritten.
+- Explicit withholding-agent TIN, branch, RDO and registered/company-name labels in the title block pre-fill the Metadata step (step 3) when present. The operator can edit any value or enter it manually; existing typed values are never overwritten. Data-only mode does not infer metadata from rows outside its header/data table.
 - The detail income and tax withheld totals must equal the report's Grand Total, or conversion is blocked.
 - Conversion is blocked, never guessed, when:
   - a TIN is not in the form `XXX-XXX-XXX-BBB(B)` (9-digit TIN plus a 3–4 digit branch code), or has no branch suffix;

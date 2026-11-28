@@ -8,6 +8,7 @@ const { scrypt: scryptCallback, randomBytes, randomUUID } = require("node:crypto
 const { createAuthStore } = require("../auth");
 const { createAuditStore } = require("../audit");
 const { createServer } = require("../server");
+const { createConversionHistoryStore } = require("../history");
 
 const scrypt = promisify(scryptCallback);
 
@@ -22,8 +23,10 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   const audit = createAuditStore(auditPath);
   await store.initialize();
   await audit.initialize();
+  const history = createConversionHistoryStore(path.join(directory, "conversion-history.json"));
+  await history.initialize();
 
-  const server = createServer(store, audit);
+  const server = createServer(store, audit, undefined, null, history);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -259,11 +262,16 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   const activeUserCookie = recoveredLogin.headers.get("set-cookie").split(";")[0];
 
   // --- 9. Conversion Audit Logging & Strict Taxpayer Privacy ---
-  const conversionRes = await post("/api/audit/conversion", {
+  const conversionRes = await post("/api/conversions", {
+    sourceMode: "data-only",
     reportType: "1601EQ",
+    period: "2024-03",
+    outcome: "SUCCESS",
     recordCounts: { totalRows: 50, validRecords: 50, errorCount: 0 },
-    controlTotals: { taxBase: 500000.00, taxWithheld: 10000.00 },
-    status: "SUCCESS"
+    controlTotals: { tax_base: 500000.00, tax_withheld: 10000.00 },
+    reconciliation: { sourceRecords: 50, datDetailRecords: 50, recordsMatch: true },
+    datFile: { sha256: "a".repeat(64), bytes: 4096, recordCount: 52, lineEndings: "CRLF" },
+    source: { sha256: "b".repeat(64), worksheetName: "QAP" }
   }, activeUserCookie);
   assert.equal(conversionRes.status, 201);
 

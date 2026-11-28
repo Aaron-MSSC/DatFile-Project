@@ -31,7 +31,7 @@
   // Dashboard views
   const allViews = [
     document.getElementById("converter-view"),
-    document.getElementById("exports-view"),
+    document.getElementById("history-view"),
     document.getElementById("admin-view"),
     document.getElementById("audit-view"),
     document.getElementById("status-view")
@@ -305,9 +305,7 @@
     setDrawer(false);
     document.dispatchEvent(new CustomEvent("dat:view-change", { detail: { targetId } }));
 
-    if (targetId === "exports-view") {
-      loadRecentExports();
-    } else if (targetId === "admin-view") {
+    if (targetId === "admin-view") {
       loadAdminUsers();
     } else if (targetId === "audit-view") {
       loadAuditLogs();
@@ -343,7 +341,7 @@
     const isStandard = user.role === "standard" || (!isAdmin && !isAuditor);
 
     document.getElementById("nav-btn-converter").classList.toggle("hidden", isAuditor);
-    document.getElementById("nav-btn-exports").classList.toggle("hidden", isAuditor);
+    document.getElementById("nav-btn-history").classList.remove("hidden");
     document.getElementById("nav-btn-admin").classList.toggle("hidden", !isAdmin);
     document.getElementById("nav-btn-audit").classList.toggle("hidden", !isAdmin && !isAuditor);
     document.getElementById("nav-btn-status").classList.toggle("hidden", !isAdmin && !isAuditor);
@@ -354,46 +352,10 @@
       switchView("audit-view");
     } else {
       switchView("converter-view");
-      loadRecentExports();
     }
   }
 
-  // --- 1. Recent Exports ---
-  async function loadRecentExports() {
-    const tbody = document.getElementById("exports-table-body");
-    if (!tbody) return;
-    try {
-      const res = await fetch("/api/user/recent-exports");
-      if (!res.ok) throw new Error("Could not load recent exports.");
-      const data = await res.json();
-      const records = data.recentExports || [];
-      if (records.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No conversions recorded yet.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = records.map((r) => {
-        const counts = r.recordCounts ? `${r.recordCounts.validRecords || 0} valid (${r.recordCounts.totalRows || 0} total)` : "-";
-        const totals = r.controlTotals ? Object.entries(r.controlTotals).map(([k, v]) => `${k}: ${v}`).join(", ") : "-";
-        const dateStr = new Date(r.timestamp).toLocaleString();
-        return `
-          <tr>
-            <td>${escapeHtml(dateStr)}</td>
-            <td><strong>${escapeHtml(r.reportType || "DAT")}</strong></td>
-            <td>${escapeHtml(counts)}</td>
-            <td>${escapeHtml(totals)}</td>
-            <td><span class="badge-status ${r.status === 'SUCCESS' ? 'active' : 'disabled'}">${escapeHtml(r.status)}</span></td>
-          </tr>
-        `;
-      }).join("");
-    } catch {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Unable to load recent exports.</td></tr>';
-    }
-  }
-
-  const refreshExportsBtn = document.getElementById("refresh-exports-btn");
-  if (refreshExportsBtn) {
-    refreshExportsBtn.addEventListener("click", loadRecentExports);
-  }
+  // --- 1. Conversion History: see history-client.js (Phase 8) ---
 
   // --- 2. Admin Panel ---
   async function loadAdminUsers() {
@@ -682,7 +644,9 @@
   window.DatAuth = {
     getCurrentUser: () => currentUser,
     switchView,
-    refreshRecentExports: loadRecentExports
+    refreshRecentExports: () => {
+      if (window.DatHistory) window.DatHistory.refresh();
+    }
   };
 
   // Initial session check

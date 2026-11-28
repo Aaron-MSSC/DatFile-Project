@@ -165,4 +165,4 @@ Recent Exports, Users (admin), Audit Trail, System Status: same data and behavio
 - Where helper code lives (§8).
 
 ## 11. Open / to confirm
-- The official CoreSeed logo asset (placeholder used until provided).
+- ~~The official CoreSeed logo asset~~ Provided 2026-11-25 in `reference/`; cropped copies in `assets/` replace the placeholder.

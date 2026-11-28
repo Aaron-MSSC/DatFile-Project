@@ -20,7 +20,7 @@ const agent = { tin: "987654321", branch: "3333", rdo: "143", name: "SAMPLE AGEN
 
 function mapLayout(details, grandTotal = ["Grand Total", 1350, 14, "END OF REPORT", "I declare...", "Signature", "", "", ""]) {
   return [
-    ["BIR FORM\nMONTHLY ALPHALIST OF PAYEES (MAP)\nFOR THE MONTH OF MARCH 2026", "TIN: 987-654-321-3333", "WITHHOLDING AGENT'S NAME: SAMPLE AGENT CORP", "", "", "", "", "", ""],
+    ["BIR FORM\nMONTHLY ALPHALIST OF PAYEES (MAP)\nFOR THE MONTH OF MARCH 2026", "TIN: 987-654-321-3333", "RDO CODE: 143", "WITHHOLDING AGENT'S NAME: SAMPLE AGENT CORP", "", "", "", "", ""],
     HEADER,
     ...details,
     grandTotal,
@@ -49,6 +49,7 @@ test("reads a MAP report layout, pre-fills agent metadata, reconciles the Grand 
   assert.deepEqual(layout.metadata, {
     agentTin: "987654321",
     agentBranch: "3333",
+    agentRdo: "143",
     agentName: "SAMPLE AGENT CORP",
     reportTitle: "MAP"
   });
@@ -65,6 +66,16 @@ test("reads a MAP report layout, pre-fills agent metadata, reconciles the Grand 
     "DMAP,D1600VT,2,111222333,0001,BETA SERVICES CORP,,,,03/2026,WC160,WC160 2 services,2.00,350.00,4.00",
     "CMAP,C1600VT,987654321,3333,03/2026,1350.00,14.00"
   ]);
+});
+
+test("reads explicit registered-name and revenue-district labels from the report title block", () => {
+  const matrix = mapLayout(DETAILS).map((row) => [...row]);
+  matrix[0][2] = "REVENUE DISTRICT OFFICE CODE: 042";
+  matrix[0][3] = "REGISTERED NAME: SAMPLE COMPANY LTD";
+  const layout = extractReportLayout(matrix, { reportType: "1600VT" });
+
+  assert.equal(layout.metadata.agentRdo, "042");
+  assert.equal(layout.metadata.agentName, "SAMPLE COMPANY LTD");
 });
 
 test("reads merged SAWT-style headings and reconciles totals that sit under their columns", () => {

@@ -17,6 +17,16 @@
     rdo: document.getElementById("agent-rdo"),
     name: document.getElementById("agent-name")
   };
+  const Autofill = window.DatAgentAutofill;
+  const agentEntityInput = document.getElementById("agent-entity");
+  const agentEntityOptions = document.getElementById("agent-entity-options");
+  const agentEntityHint = document.getElementById("agent-entity-hint");
+  const agentBanner = document.getElementById("agent-autofill-banner");
+  const agentBannerText = document.getElementById("agent-autofill-text");
+  const agentClearButton = document.getElementById("agent-clear");
+  const agentSaveButton = document.getElementById("agent-save");
+  const agentSaveStatus = document.getElementById("agent-save-status");
+  const AGENT_ENTITY_HINT = agentEntityHint.textContent;
   const previewCard = document.getElementById("preview-card");
   const previewSummary = document.getElementById("preview-summary");
   const previewTable = document.getElementById("preview-table");
@@ -78,6 +88,9 @@
   let sapPull = null;
   let sapConnection = null;
   const sapExcluded = new Set();
+  let agentState = Autofill.createState();
+  let savedEntities = [];
+  let entitiesStatus = "idle"; // idle | loading | ready | unavailable
   // Pre-flight dry-run state: { result, parsed, errorCount, entries, errorRowSet }
   let preflight = null;
   let preflightLogged = false;
@@ -164,6 +177,30 @@
     else sapExcluded.add(key);
     renderWorksheet();
   });
+  for (const key of Autofill.FIELD_KEYS) {
+    agentInputs[key].addEventListener("input", () => handleAgentInput(key));
+    agentInputs[key].addEventListener("blur", () => showAgentFieldError(key));
+  }
+  // A typed registered name that exactly matches one saved entity fills the
+  // remaining fields (manual values are kept).
+  agentInputs.name.addEventListener("change", () => {
+    if (entitiesStatus !== "ready") return;
+    const match = Autofill.findByName(savedEntities, agentInputs.name.value);
+    if (match.entity) applyEntity(match.entity, { explicit: false });
+  });
+  agentEntityInput.addEventListener("input", () => {
+    const entity = Autofill.findByLabel(savedEntities, agentEntityInput.value);
+    if (entity) {
+      applyEntity(entity, { explicit: true });
+      agentEntityHint.textContent = AGENT_ENTITY_HINT;
+    }
+  });
+  agentClearButton.addEventListener("click", () => {
+    resetAgentFields();
+    handleFormChange();
+    agentInputs.tin.focus();
+  });
+  agentSaveButton.addEventListener("click", saveAgentAsEntity);
   nextButton.addEventListener("click", advanceStep);
   convertAgainButton.addEventListener("click", startNewConversion);
   backButton.addEventListener("click", () => {
@@ -263,6 +300,7 @@
     if (currentStep === PREFLIGHT_STEP) logBlockedAttempt();
     clearResult();
     form.reset();
+    resetAgentFields();
     resetLoadedFile();
     setSourceMode("data-only");
     previewTable.replaceChildren();
@@ -348,8 +386,16 @@
       return;
     }
     if (currentStep === 3 && !Object.values(agentInputs).every((input) => input.value.trim())) {
+      validateAgentFields();
       showError("Complete all withholding agent details before continuing.");
       return;
+    }
+    if (currentStep === 3) {
+      const problems = validateAgentFields();
+      if (problems.length) {
+        showError(`Correct the withholding agent details before continuing:\n${problems.join("\n")}`);
+        return;
+      }
     }
     if (currentStep < PREFLIGHT_STEP) {
       showStep(currentStep + 1);
@@ -397,6 +443,7 @@
     backButton.classList.toggle("hidden", currentStep === 1 || currentStep === EXPORT_STEP);
     nextButton.classList.toggle("hidden", currentStep >= PREFLIGHT_STEP);
     convertButton.classList.toggle("hidden", currentStep !== PREFLIGHT_STEP);
+    if (currentStep === 3) loadSavedEntities(false);
     updateReadyState();
   }
 
@@ -659,7 +706,10 @@
       hasAgentDetails && requiredColumnsPresent && preflightClean);
   }
 
-  function convertWorkbook() {
+  let converting = false;
+
+  async function convertWorkbook() {
+    if (converting) return;
     clearError();
     resultCard.classList.add("hidden");
 
@@ -670,6 +720,9 @@
 
     if (source.blockingErrors && source.blockingErrors.length) {
       showError(source.blockingErrors.join("\n"));
+      recordAttempt("BLOCKED", "SOURCE_BLOCKED", {
+        totalRows: source.rows.length, validRecords: 0, errorCount: source.blockingErrors.length
+      });
       return;
     }
 
@@ -692,34 +745,14 @@
       rowNumbers: source.rowNumbers,
       reportType: reportType.value,
       period: periodInput.value,
-      agent: {
-        tin: agentInputs.tin.value,
-        branch: agentInputs.branch.value,
-        rdo: agentInputs.rdo.value,
-        name: agentInputs.name.value
-      }
+      agent: currentAgent()
     });
 
     if (result.errors.length) {
       showError(result.errors.join("\n"));
-      fetch("/api/audit/conversion", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reportType: reportType.value,
-          recordCounts: {
-            totalRows: source ? source.rows.length : 0,
-            validRecords: 0,
-            errorCount: result.errors.length
-          },
-          status: "FAILED",
-          details: `sourceMode=${sourceMode}`
-        })
-      }).then(() => {
-        if (window.DatAuth && window.DatAuth.refreshRecentExports) {
-          window.DatAuth.refreshRecentExports();
-        }
-      }).catch(() => {});
+      recordAttempt("FAILED", "CONVERSION_ERROR", {
+        totalRows: source.rows.length, validRecords: 0, errorCount: result.errors.length
+      });
       return;
     }
 
@@ -727,21 +760,47 @@
       const problems = DatSapWithholding.reconcileDat(source.sapAdapted, result);
       if (problems.length) {
         showError(`The DAT file was not created because it does not reconcile with the SAP documents:\n${problems.join("\n")}`);
-        fetch("/api/audit/conversion", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            reportType: reportType.value,
-            recordCounts: { totalRows: source.rows.length, validRecords: 0, errorCount: problems.length },
-            status: "FAILED",
-            details: "sourceMode=sap-pull; reconciliation failed"
-          })
-        }).catch(() => {});
+        recordAttempt("BLOCKED", "RECONCILIATION_MISMATCH", {
+          totalRows: source.rows.length, validRecords: 0, errorCount: problems.length
+        });
         return;
       }
     }
 
-    const blob = new Blob([result.text], { type: "text/plain;charset=us-ascii" });
+    // Phase 8.1: the history record is written before the download is
+    // released. If it cannot be saved, the DAT file is not offered.
+    converting = true;
+    convertButton.disabled = true;
+    let saved;
+    let blob;
+    try {
+      blob = new Blob([result.text], { type: "text/plain;charset=us-ascii" });
+      const datSha256 = await sha256Hex(await blob.arrayBuffer());
+      const facts = DatUiHelpers.datFileFacts(result.text);
+      const sourceRows = DatUiHelpers.countNonBlankRows(source.rows);
+      saved = await postConversion({
+        ...attemptBase("SUCCESS", null, {
+          totalRows: source.rows.length, validRecords: result.detailCount, errorCount: 0
+        }),
+        controlTotals: parseControlTotals(result.summary),
+        reconciliation: {
+          sourceRecords: sourceRows,
+          datDetailRecords: result.detailCount,
+          recordsMatch: sourceRows === result.detailCount,
+          grandTotalMatches: source.reconciliation ? Boolean(source.reconciliation.matches) : null,
+          sapDocumentsMatch: source.sapAdapted ? Boolean(source.sapAdapted.reconciliation && source.sapAdapted.reconciliation.matches) : null
+        },
+        datFile: { sha256: datSha256, bytes: blob.size, ...facts },
+        source: await sourceFingerprint()
+      });
+    } catch (error) {
+      showError(`The DAT file was not released: ${error.message}`);
+      return;
+    } finally {
+      converting = false;
+      updateReadyState();
+    }
+
     if (outputUrl) {
       URL.revokeObjectURL(outputUrl);
     }
@@ -752,35 +811,95 @@
     resultSummary.textContent = result.summary;
     resultFilename.textContent = result.filename;
     resultCard.classList.remove("hidden");
-    lastExport = buildExportRecord(result, blob.size);
+    lastExport = buildExportRecord(result, blob.size, saved);
     renderExportFacts(lastExport);
     showStep(EXPORT_STEP);
     downloadResult.click();
+    refreshHistoryViews();
+  }
 
-    // Log conversion audit trail (Strictly metadata & control totals - No taxpayer identifiers)
-    fetch("/api/audit/conversion", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        reportType: reportType.value,
-        recordCounts: {
-          totalRows: source ? source.rows.length : 0,
-          validRecords: source ? source.rows.length : 0,
-          errorCount: 0
-        },
-        controlTotals: parseControlTotals(result.summary),
-        status: "SUCCESS",
-        details: `sourceMode=${sourceMode}`
-      })
-    }).then(() => {
-      if (window.DatAuth && window.DatAuth.refreshRecentExports) {
-        window.DatAuth.refreshRecentExports();
-      }
-    }).catch(() => {});
+  // ---------------------------------------------------------------------
+  // Conversion history (Phase 8). Metadata, counts, totals and hashes only:
+  // the agent TIN and branch are sent so the server can derive a keyed
+  // supersession link, and are not stored.
+  // ---------------------------------------------------------------------
+
+  async function sha256Hex(buffer) {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error("This browser cannot compute SHA-256 fingerprints. Use a current browser over HTTPS or localhost.");
+    }
+    const digest = await window.crypto.subtle.digest("SHA-256", buffer);
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function sourceFingerprint() {
+    if (sourceMode === "sap-pull") {
+      const adapted = source.sapAdapted;
+      const text = DatUiHelpers.sapDocumentListText(adapted ? adapted.documents : []);
+      return {
+        sha256: await sha256Hex(new TextEncoder().encode(text)),
+        connectionName: sapPull ? sapPull.connection.name : null,
+        from: sapPull ? sapPull.from : null,
+        to: sapPull ? sapPull.to : null,
+        documentCount: adapted && adapted.reconciliation ? adapted.reconciliation.includedDocuments : 0
+      };
+    }
+    const bytes = await selectedFile.arrayBuffer();
+    return {
+      sha256: await sha256Hex(bytes),
+      worksheetName: sourceMode === "sql-json" ? null : source.sheetName
+    };
+  }
+
+  function attemptBase(outcome, reasonCategory, recordCounts) {
+    const agent = currentAgent();
+    return {
+      sourceMode,
+      reportType: reportType.value,
+      period: periodInput.value,
+      outcome,
+      reasonCategory,
+      recordCounts,
+      subject: { agentTin: agent.tin, agentBranch: agent.branch }
+    };
+  }
+
+  async function postConversion(payload) {
+    let response;
+    try {
+      response = await fetch("/api/conversions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch {
+      throw new Error("the conversion history could not be reached. Check your connection and try again.");
+    }
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body.error || `the conversion history refused the record (HTTP ${response.status}).`);
+    }
+    return body.record;
+  }
+
+  // Failed and blocked attempts are recorded too. Nothing is downloaded, so a
+  // failed save is reported next to the conversion error instead.
+  function recordAttempt(outcome, reasonCategory, recordCounts) {
+    postConversion(attemptBase(outcome, reasonCategory, recordCounts))
+      .then(refreshHistoryViews)
+      .catch(() => {
+        errorMessage.textContent += "\n\nThis attempt could not be recorded in the conversion history.";
+      });
+  }
+
+  function refreshHistoryViews() {
+    if (window.DatAuth && window.DatAuth.refreshRecentExports) {
+      window.DatAuth.refreshRecentExports();
+    }
   }
 
   // Pre-fills empty withholding-agent fields from the source file; never
-  // overwrites values the user has already typed. The user still confirms them.
+  // overwrites values already in the fields. The user still confirms them.
   function prefillAgentDetails(metadata) {
     if (!metadata) return;
     const values = {
@@ -789,10 +908,192 @@
       rdo: metadata.agentRdo,
       name: metadata.agentName
     };
-    for (const [key, value] of Object.entries(values)) {
-      if (value && !agentInputs[key].value.trim()) {
-        agentInputs[key].value = value;
+    syncAgentStateFromInputs();
+    agentState = Autofill.applyValues(agentState, values, { sourceLabel: "the source file", onlyEmpty: true }).state;
+    renderAgentFields();
+  }
+
+  // ----------------------- Withholding-agent auto-fill -----------------------
+
+  // Values the converter receives: TIN without its display dashes.
+  function currentAgent() {
+    const agent = {};
+    for (const key of Autofill.FIELD_KEYS) agent[key] = Autofill.toSubmitValue(key, agentInputs[key].value);
+    return agent;
+  }
+
+  // Picks up anything that changed the inputs outside the handlers (form.reset).
+  function syncAgentStateFromInputs() {
+    for (const key of Autofill.FIELD_KEYS) {
+      if (agentInputs[key].value !== agentState.fields[key].value) {
+        agentState = Autofill.editField(agentState, key, agentInputs[key].value);
       }
+    }
+  }
+
+  function renderAgentFields() {
+    for (const key of Autofill.FIELD_KEYS) {
+      const input = agentInputs[key];
+      const field = agentState.fields[key];
+      if (input.value !== field.value) input.value = field.value;
+      const wrapper = input.closest(".field");
+      const isAuto = field.origin === "auto";
+      wrapper.classList.toggle("is-autofilled", isAuto);
+      wrapper.querySelector(".autofill-badge").classList.toggle("hidden", !isAuto);
+    }
+    const anyAuto = Autofill.hasAutoFilled(agentState);
+    const anyValue = Autofill.FIELD_KEYS.some((key) => agentState.fields[key].value.trim());
+    agentBanner.classList.toggle("hidden", !anyValue);
+    agentBannerText.textContent = anyAuto
+      ? `Auto-filled from ${agentState.sourceLabel || "saved details"}. Edit any field to override it.`
+      : "Entered manually.";
+  }
+
+  function showAgentFieldError(key) {
+    const input = agentInputs[key];
+    const value = input.value;
+    const message = value.trim() ? Autofill.validateField(key, value) : "";
+    document.getElementById(`agent-${key}-error`).textContent = message;
+    input.closest(".field").classList.toggle("is-invalid", Boolean(message));
+    input.setAttribute("aria-invalid", message ? "true" : "false");
+  }
+
+  function clearAgentFieldErrors() {
+    for (const key of Autofill.FIELD_KEYS) {
+      document.getElementById(`agent-${key}-error`).textContent = "";
+      agentInputs[key].closest(".field").classList.remove("is-invalid");
+      agentInputs[key].removeAttribute("aria-invalid");
+    }
+  }
+
+  // Returns the list of problems and marks each invalid field.
+  function validateAgentFields() {
+    const problems = [];
+    for (const key of Autofill.FIELD_KEYS) {
+      const message = Autofill.validateField(key, agentInputs[key].value);
+      document.getElementById(`agent-${key}-error`).textContent = message;
+      agentInputs[key].closest(".field").classList.toggle("is-invalid", Boolean(message));
+      if (message) problems.push(`${Autofill.fieldLabel(key)}: ${message}`);
+    }
+    return problems;
+  }
+
+  function applyEntity(entity, { explicit }) {
+    const result = Autofill.applyValues(agentState, entity, {
+      sourceLabel: `saved entity “${entity.name}”`,
+      replaceManual: explicit
+    });
+    agentState = result.state;
+    renderAgentFields();
+    clearAgentFieldErrors();
+    if (!explicit && result.filled) {
+      agentEntityHint.textContent = `Matched saved entity “${entity.name}”. Fields you typed were kept.`;
+    }
+    handleFormChange();
+  }
+
+  function resetAgentFields() {
+    agentState = Autofill.createState();
+    agentEntityInput.value = "";
+    agentEntityHint.textContent = AGENT_ENTITY_HINT;
+    agentSaveStatus.textContent = "";
+    renderAgentFields();
+    clearAgentFieldErrors();
+  }
+
+  async function loadSavedEntities(force) {
+    if (!force && (entitiesStatus === "loading" || entitiesStatus === "ready")) return;
+    entitiesStatus = "loading";
+    try {
+      const response = await fetch("/api/entities", { headers: { Accept: "application/json" } });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Saved entities are not available.");
+      savedEntities = Array.isArray(body.entities) ? body.entities : [];
+      entitiesStatus = "ready";
+      agentEntityOptions.replaceChildren(...savedEntities.map((entity) => {
+        const option = document.createElement("option");
+        option.value = Autofill.entityLabel(entity);
+        return option;
+      }));
+      agentEntityInput.disabled = false;
+      agentSaveButton.disabled = false;
+      if (!savedEntities.length) {
+        agentEntityHint.textContent = "No saved entities yet. Type the details below, then use “Save as entity” to reuse them.";
+      }
+    } catch (error) {
+      entitiesStatus = "unavailable";
+      savedEntities = [];
+      agentEntityOptions.replaceChildren();
+      agentEntityInput.disabled = true;
+      agentSaveButton.disabled = true;
+      agentEntityHint.textContent = `${error.message} Enter the details manually.`;
+    }
+  }
+
+  function handleAgentInput(key) {
+    const input = agentInputs[key];
+    agentSaveStatus.textContent = "";
+    if (key === "tin") {
+      const caret = input.selectionStart ?? input.value.length;
+      const digitsBeforeCaret = Autofill.digitsOnly(input.value.slice(0, caret)).length;
+      const parsed = Autofill.parseTinInput(input.value);
+      const formatted = Autofill.formatTin(parsed.tin);
+      agentState = Autofill.editField(agentState, "tin", formatted);
+      if (parsed.branch !== null) {
+        // A pasted XXX-XXX-XXX-BBBB value carries its own branch code.
+        agentState = Autofill.editField(agentState, "branch", parsed.branch);
+      }
+      input.value = formatted;
+      const position = parsed.branch !== null
+        ? formatted.length
+        : Autofill.caretAfterDigits(formatted, digitsBeforeCaret);
+      input.setSelectionRange(position, position);
+    } else if (key === "branch" || key === "rdo") {
+      const digits = Autofill.digitsOnly(input.value);
+      if (digits !== input.value) input.value = digits;
+      agentState = Autofill.editField(agentState, key, digits);
+    } else {
+      agentState = Autofill.editField(agentState, key, input.value);
+    }
+    if (input.closest(".field").classList.contains("is-invalid")) showAgentFieldError(key);
+
+    if ((key === "tin" || key === "branch") && entitiesStatus === "ready") {
+      const tin = Autofill.digitsOnly(agentState.fields.tin.value);
+      const match = Autofill.findByTin(savedEntities, tin, agentState.fields.branch.value);
+      if (match.entity) {
+        applyEntity(match.entity, { explicit: false });
+        return;
+      }
+      agentEntityHint.textContent = tin.length === 9 && match.matches > 1
+        ? `${match.matches} branches are saved for this TIN. Choose one under Saved entity or enter the branch code.`
+        : AGENT_ENTITY_HINT;
+    }
+    renderAgentFields();
+  }
+
+  async function saveAgentAsEntity() {
+    const problems = validateAgentFields();
+    if (problems.length) {
+      agentSaveStatus.textContent = "Fix the highlighted fields before saving.";
+      return;
+    }
+    agentSaveButton.disabled = true;
+    agentSaveStatus.textContent = "Saving…";
+    try {
+      const response = await fetch("/api/entities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(currentAgent())
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "The entity could not be saved.");
+      agentSaveStatus.textContent = body.created ? "Saved as a new entity." : "Saved entity updated.";
+      await loadSavedEntities(true);
+      agentEntityInput.value = Autofill.entityLabel(body.entity);
+    } catch (error) {
+      agentSaveStatus.textContent = error.message;
+    } finally {
+      agentSaveButton.disabled = entitiesStatus !== "ready";
     }
   }
 
@@ -939,12 +1240,7 @@
       rowNumbers: source.rowNumbers,
       reportType: reportType.value,
       period: periodInput.value,
-      agent: {
-        tin: agentInputs.tin.value,
-        branch: agentInputs.branch.value,
-        rdo: agentInputs.rdo.value,
-        name: agentInputs.name.value
-      }
+      agent: currentAgent()
     });
 
     const errors = [...(source.blockingErrors || [])];
@@ -1197,28 +1493,16 @@
   // errors still flagged. Metadata and counts only — no taxpayer data.
   function logBlockedAttempt() {
     if (!preflight || preflight.errorCount === 0 || preflightLogged) return;
+    if (!/^\d{4}-\d{2}$/.test(periodInput.value)) return;
     preflightLogged = true;
     const validRecords = preflight.parsed.general.length
       ? 0
       : preflight.entries.length - preflight.rowsWithErrors;
-    fetch("/api/audit/conversion", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        reportType: reportType.value,
-        recordCounts: {
-          totalRows: preflight.entries.length,
-          validRecords,
-          errorCount: preflight.errorCount
-        },
-        status: "FAILED",
-        details: `sourceMode=${sourceMode}; preflight blocked`
-      })
-    }).then(() => {
-      if (window.DatAuth && window.DatAuth.refreshRecentExports) {
-        window.DatAuth.refreshRecentExports();
-      }
-    }).catch(() => {});
+    postConversion(attemptBase("BLOCKED", "PREFLIGHT_VALIDATION", {
+      totalRows: preflight.entries.length,
+      validRecords,
+      errorCount: preflight.errorCount
+    })).then(refreshHistoryViews).catch(() => {});
   }
 
   // ---------------------------------------------------------------------
@@ -1253,7 +1537,7 @@
     return parts.join(" ");
   }
 
-  function buildExportRecord(result, bytes) {
+  function buildExportRecord(result, bytes, saved) {
     const user = window.DatAuth && window.DatAuth.getCurrentUser ? window.DatAuth.getCurrentUser() : null;
     return {
       generatedAt: new Date().toISOString(),
@@ -1269,7 +1553,10 @@
       detailCount: result.detailCount,
       summary: result.summary,
       reconciliation: reconciliationText(result),
-      bytes
+      bytes,
+      conversionId: saved ? saved.id : "",
+      docControlNo: saved ? saved.docControlNo : "",
+      datSha256: saved && saved.datFile ? saved.datFile.sha256 : ""
     };
   }
 
@@ -1282,6 +1569,8 @@
       ["Source records", String(record.sourceRows)],
       ["File size", `${record.bytes.toLocaleString()} bytes`],
       ["Line endings", "CRLF"],
+      ["Doc Control No.", record.docControlNo || "-"],
+      ["SHA-256", record.datSha256 || "-"],
       ["Source", record.sourceName]
     ];
     for (const [label, value] of facts) {

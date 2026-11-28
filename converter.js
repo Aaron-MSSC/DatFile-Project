@@ -1634,7 +1634,7 @@
       return "";
     };
 
-    // 2. Title block above the header: agent TIN / name and the report title.
+    // 2. Title block above the header: agent identity and the report title.
     const metadata = {};
     for (let index = 0; index < headerIndex; index++) {
       for (const cell of matrix[index] || []) {
@@ -1649,7 +1649,9 @@
             warnings.push(`Row ${sheetRow(index)}: the withholding agent TIN in the report title is not in XXX-XXX-XXX-BBBB form and was not pre-filled.`);
           }
         }
-        const nameMatch = /WITHHOLDING\s+AGENT'?S\s+NAME\s*:\s*(.+)/i.exec(text);
+        const rdoMatch = /\b(?:RDO(?:\s+CODE)?|REVENUE\s+DISTRICT(?:\s+OFFICE)?(?:\s+CODE)?)\s*[:#-]\s*(\d{3})\b/i.exec(text);
+        if (rdoMatch && !metadata.agentRdo) metadata.agentRdo = rdoMatch[1];
+        const nameMatch = /\b(?:WITHHOLDING\s+AGENT(?:'S)?\s+(?:REGISTERED\s+)?NAME|REGISTERED\s+NAME|COMPANY\s+NAME)\s*:\s*(.+)/i.exec(text);
         if (nameMatch && !metadata.agentName) metadata.agentName = nameMatch[1].trim();
         const titleMatch = /\((MAP|QAP|SAWT)\)/i.exec(text);
         if (titleMatch && !metadata.reportTitle) metadata.reportTitle = titleMatch[1].toUpperCase();

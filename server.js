@@ -4,6 +4,8 @@ const path = require("node:path");
 const { createAuthStore, SESSION_TTL_MS } = require("./auth");
 const { createAuditStore } = require("./audit");
 const { ConnectorError, createSapConnector, loadConnectorConfig } = require("./sap-connector");
+const { createEntityStore } = require("./entities");
+const { createConversionHistoryStore, HistoryError } = require("./history");
 
 const root = __dirname;
 const SESSION_COOKIE = "dat_converter_session";
@@ -12,8 +14,10 @@ const files = new Map([
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
   ["/auth-client.js", ["auth-client.js", "text/javascript; charset=utf-8"]],
+  ["/history-client.js", ["history-client.js", "text/javascript; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/ui-helpers.js", ["ui-helpers.js", "text/javascript; charset=utf-8"]],
+  ["/agent-autofill.js", ["agent-autofill.js", "text/javascript; charset=utf-8"]],
   ["/atc-reference.js", ["atc-reference.js", "text/javascript; charset=utf-8"]],
   ["/converter.js", ["converter.js", "text/javascript; charset=utf-8"]],
   ["/source-adapters.js", ["source-adapters.js", "text/javascript; charset=utf-8"]],
@@ -24,10 +28,20 @@ const files = new Map([
   ["/schemas/2306.schema.json", ["Documentation/SQL_to_JSON/2306.schema.json", "application/json; charset=utf-8"]],
   ["/schemas/2550M.schema.json", ["Documentation/SQL_to_JSON/2550M.schema.json", "application/json; charset=utf-8"]],
   ["/schemas/2550Q.schema.json", ["Documentation/SQL_to_JSON/2550Q.schema.json", "application/json; charset=utf-8"]],
-  ["/vendor/xlsx.full.min.js", ["node_modules/xlsx/dist/xlsx.full.min.js", "text/javascript; charset=utf-8"]]
+  ["/vendor/xlsx.full.min.js", ["node_modules/xlsx/dist/xlsx.full.min.js", "text/javascript; charset=utf-8"]],
+  ["/assets/coreseed-mark.png", ["assets/coreseed-mark.png", "image/png"]],
+  ["/assets/coreseed-wordmark-black.png", ["assets/coreseed-wordmark-black.png", "image/png"]],
+  ["/assets/coreseed-wordmark-white.png", ["assets/coreseed-wordmark-white.png", "image/png"]],
+  ["/assets/coreseed-logo-white.png", ["assets/coreseed-logo-white.png", "image/png"]]
 ]);
 
-function createServer(authStore, auditStore, sapConnector) {
+function createServer(authStore, auditStore, sapConnector, entityStore, historyStore) {
+  // Without an initialized store the entity endpoints answer 503 instead of
+  // serving an empty list that could be mistaken for "no saved entities".
+  const entities = entityStore || null;
+  // Likewise, without a history store conversions cannot be recorded, so the
+  // history endpoints answer 503 and the browser blocks the download.
+  const history = historyStore || null;
   const store = authStore || createAuthStore(
     process.env.DAT_AUTH_FILE || path.join(root, "data", "users.json")
   );
@@ -51,7 +65,7 @@ function createServer(authStore, auditStore, sapConnector) {
       }
 
       if (requestUrl.pathname.startsWith("/api/")) {
-        await handleApiRequest(request, response, requestUrl, store, audit, sap);
+        await handleApiRequest(request, response, requestUrl, store, audit, sap, entities, history);
         return;
       }
 
@@ -102,7 +116,7 @@ function createServer(authStore, auditStore, sapConnector) {
   });
 }
 
-async function handleApiRequest(request, response, requestUrl, store, audit, sap) {
+async function handleApiRequest(request, response, requestUrl, store, audit, sap, entities, history) {
   const pathname = requestUrl.pathname;
   writeSecurityHeaders(response);
   response.setHeader("Cache-Control", "no-store");
@@ -206,30 +220,18 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
     return;
   }
 
-  // 6. Audit Conversion Activity (Strictly Sanitized - No Taxpayer Identifiers)
+  // 6. Retired: conversions are recorded through POST /api/conversions, which
+  // writes the history record before the download is released (Phase 8, SA-10).
   if (pathname === "/api/audit/conversion" && request.method === "POST") {
-    const user = requireAuth(request, store);
-    const body = await readJsonBody(request);
-    const entry = await audit.logEvent({
-      userId: user.id,
-      userEmail: user.email,
-      action: "CONVERSION",
-      reportType: body.reportType,
-      recordCounts: body.recordCounts,
-      controlTotals: body.controlTotals,
-      status: body.status || "SUCCESS",
-      details: body.details || null
-    });
-    sendJson(response, 201, { ok: true, id: entry.id });
+    requireAuth(request, store);
+    sendJson(response, 410, { error: "This endpoint was replaced by POST /api/conversions." });
     return;
   }
 
-  // 7. Recent Exports for Current User
-  if (pathname === "/api/user/recent-exports" && request.method === "GET") {
-    const user = requireAuth(request, store);
-    const userLogs = audit.getLogs({ userId: user.id, limit: 20 })
-      .filter((item) => item.action === "CONVERSION");
-    sendJson(response, 200, { recentExports: userLogs });
+  // 7. Conversion history (Phase 8)
+  if (pathname === "/api/conversions" || pathname.startsWith("/api/conversions/") ||
+      pathname === "/api/user/recent-exports") {
+    await handleHistoryRequest(request, response, requestUrl, store, audit, history);
     return;
   }
 
@@ -328,14 +330,17 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
   // 13. System Status (Admin & Auditor)
   if (pathname === "/api/admin/system-status" && request.method === "GET") {
     requireAuth(request, store, ["admin", "auditor"]);
-    const totalConversions = audit.logs.filter((item) => item.action === "CONVERSION").length;
+    const totalConversions = history
+      ? history.records.filter((item) => item.outcome === "SUCCESS").length
+      : audit.logs.filter((item) => item.action === "CONVERSION").length;
     sendJson(response, 200, {
       status: "healthy",
       uptimeSeconds: Math.floor(process.uptime()),
       nodeVersion: process.version,
       memoryUsage: process.memoryUsage(),
       totalUsers: store.users.size,
-      totalConversions
+      totalConversions,
+      conversionHistory: history ? history.verifyChain() : null
     });
     return;
   }
@@ -397,6 +402,139 @@ async function handleApiRequest(request, response, requestUrl, store, audit, sap
       });
       sendJson(response, error.statusCode, { error: error.message, kind: error.kind });
     }
+    return;
+  }
+
+  // 16. Saved withholding-agent entities for step-3 auto-fill. TINs and names
+  // are returned only to signed-in users and are never written to the audit trail.
+  if (pathname === "/api/entities" && (request.method === "GET" || request.method === "POST")) {
+    const user = requireAuth(request, store, ["admin", "standard"]);
+    if (!entities) {
+      sendJson(response, 503, { error: "Saved entities are not available on this server." });
+      return;
+    }
+    if (request.method === "GET") {
+      sendJson(response, 200, { entities: entities.list() });
+      return;
+    }
+    if (!String(request.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type must be application/json." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    const result = await entities.upsert(body, user.id);
+    if (result.errors) {
+      sendJson(response, 400, { error: result.errors.join(" "), errors: result.errors });
+      return;
+    }
+    await audit.logEvent({
+      userId: user.id,
+      userEmail: user.email,
+      action: result.created ? "ENTITY_CREATED" : "ENTITY_UPDATED",
+      status: "SUCCESS"
+    });
+    sendJson(response, result.created ? 201 : 200, { entity: result.entity, created: result.created });
+    return;
+  }
+
+  sendJson(response, 404, { error: "Not found." });
+}
+
+async function handleHistoryRequest(request, response, requestUrl, store, audit, history) {
+  const pathname = requestUrl.pathname;
+  const user = requireAuth(request, store);
+  if (!history) {
+    sendJson(response, 503, { error: "Conversion history is not available on this server." });
+    return;
+  }
+  // Standard Users see only their own conversions; Administrators and Auditors see all.
+  const scope = user.role === "admin" || user.role === "auditor" ? null : user.id;
+
+  if (pathname === "/api/conversions" && request.method === "POST") {
+    if (user.role !== "admin" && user.role !== "standard") {
+      sendJson(response, 403, { error: "You do not have permission to access this resource." });
+      return;
+    }
+    if (!String(request.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type must be application/json." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    let record;
+    try {
+      record = await history.record(body, user);
+    } catch (error) {
+      if (error instanceof HistoryError) {
+        sendJson(response, error.statusCode, { error: error.message });
+        return;
+      }
+      console.error("Conversion history could not be saved:", error.code || error.name);
+      sendJson(response, 503, { error: "The conversion could not be recorded in the history, so the download was blocked. Try again or contact an administrator." });
+      return;
+    }
+    // One CONVERSION audit entry per history record (8.4). Metadata only.
+    await audit.logEvent({
+      userId: user.id,
+      userEmail: user.email,
+      action: "CONVERSION",
+      reportType: record.reportType,
+      recordCounts: record.recordCounts,
+      controlTotals: record.controlTotals,
+      status: record.outcome === "SUCCESS" ? "SUCCESS" : "FAILED",
+      details: `conversionId=${record.id}; sourceMode=${record.sourceMode}; outcome=${record.outcome}` +
+        (record.reasonCategory ? `; reason=${record.reasonCategory}` : "")
+    });
+    sendJson(response, 201, { record });
+    return;
+  }
+
+  if (request.method !== "GET") {
+    sendJson(response, 405, { error: "Method not allowed." });
+    return;
+  }
+
+  if (pathname === "/api/user/recent-exports") {
+    sendJson(response, 200, { recentExports: history.list({ limit: 20 }, user.id) });
+    return;
+  }
+
+  if (pathname === "/api/conversions") {
+    const filters = Object.fromEntries(requestUrl.searchParams.entries());
+    sendJson(response, 200, { records: history.list(filters, scope) });
+    return;
+  }
+
+  if (pathname === "/api/conversions/verify") {
+    try {
+      const matches = history.findByDatHash(requestUrl.searchParams.get("sha256"), scope);
+      sendJson(response, 200, { matches });
+    } catch (error) {
+      if (!(error instanceof HistoryError)) throw error;
+      sendJson(response, error.statusCode, { error: error.message });
+    }
+    return;
+  }
+
+  if (pathname === "/api/conversions/integrity") {
+    if (scope) {
+      sendJson(response, 403, { error: "You do not have permission to access this resource." });
+      return;
+    }
+    sendJson(response, 200, {
+      chain: history.verifyChain(),
+      auditReconciliation: history.reconcileWithAudit(audit.logs)
+    });
+    return;
+  }
+
+  const match = pathname.match(/^\/api\/conversions\/([0-9a-f-]{36})$/);
+  if (match) {
+    const record = history.get(match[1], scope);
+    if (!record) {
+      sendJson(response, 404, { error: "Conversion not found." });
+      return;
+    }
+    sendJson(response, 200, { record, chain: history.chainFor(record.id, scope) });
     return;
   }
 
@@ -513,8 +651,21 @@ if (require.main === module) {
     process.env.DAT_AUDIT_FILE || path.join(root, "data", "audit.json")
   );
 
-  Promise.all([authStore.initialize(), auditStore.initialize()]).then(() => {
-    const server = createServer(authStore, auditStore);
+  const entityStore = createEntityStore(
+    process.env.DAT_ENTITIES_FILE || path.join(root, "data", "entities.json")
+  );
+
+  const historyStore = createConversionHistoryStore(
+    process.env.DAT_HISTORY_FILE || path.join(root, "data", "conversion-history.json")
+  );
+
+  Promise.all([
+    authStore.initialize(),
+    auditStore.initialize(),
+    entityStore.initialize(),
+    historyStore.initialize()
+  ]).then(() => {
+    const server = createServer(authStore, auditStore, undefined, entityStore, historyStore);
     const port = Number(process.env.PORT) || 3000;
     server.listen(port, "127.0.0.1", () => {
       console.log(`Excel to DAT Converter running at http://127.0.0.1:${port}`);

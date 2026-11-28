@@ -114,3 +114,33 @@ test("buildReconciliationRows holds metadata only and ends with the certificatio
   assert.match(rows[rows.length - 1][1], /not a BIR compliance certification/i);
   assert.ok(rows.every((row) => row.length === 2 && row.every((cell) => typeof cell === "string")));
 });
+
+test("datFileFacts counts records and checks line endings", () => {
+  const { datFileFacts } = require("../ui-helpers");
+  assert.deepEqual(datFileFacts("H\r\nD\r\nC"), { recordCount: 3, lineEndings: "CRLF" });
+  assert.deepEqual(datFileFacts("H\r\nD\r\n"), { recordCount: 2, lineEndings: "CRLF" });
+  assert.deepEqual(datFileFacts("H\nD\nC"), { recordCount: 3, lineEndings: "LF" });
+  assert.deepEqual(datFileFacts("H\r\nD\nC"), { recordCount: 3, lineEndings: "MIXED" });
+  assert.deepEqual(datFileFacts("H"), { recordCount: 1, lineEndings: "NONE" });
+  assert.deepEqual(datFileFacts(""), { recordCount: 0, lineEndings: "NONE" });
+});
+
+test("sapDocumentListText lists included documents only, sorted, without payee data", () => {
+  const { sapDocumentListText } = require("../ui-helpers");
+  const text = sapDocumentListText([
+    { included: true, objectType: "18", docEntry: 7, sourceHash: "b", tin: "123-456-789-0000", cardName: "ACME" },
+    { included: false, objectType: "18", docEntry: 3, sourceHash: "x" },
+    { included: true, objectType: "14", docEntry: 9, sourceHash: "a" }
+  ]);
+  assert.equal(text, "14:9:a\n18:7:b");
+  assert.equal(text.includes("ACME") || text.includes("123-456"), false);
+});
+
+test("buildReconciliationRows shows the Doc Control No. and DAT hash when present", () => {
+  const { buildReconciliationRows } = require("../ui-helpers");
+  const rows = buildReconciliationRows({ filename: "X.DAT", docControlNo: "DCN-2026-000001", datSha256: "f".repeat(64) });
+  const labels = rows.map(([label]) => label);
+  assert.ok(labels.indexOf("Doc Control No.") === labels.indexOf("DAT filename") + 1);
+  assert.ok(rows.some(([label, value]) => label === "DAT SHA-256" && value === "f".repeat(64)));
+  assert.equal(buildReconciliationRows({}).some(([label]) => label === "Doc Control No."), false);
+});

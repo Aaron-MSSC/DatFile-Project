@@ -1,2 +1,5 @@
 data/
 .env
+Mock data_DO NOT PUSH
+.claude/worktrees/
+.superpowers/
