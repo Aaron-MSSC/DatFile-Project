@@ -366,7 +366,7 @@ import type { PublicUser } from "../server/auth.ts";
     }
   }
 
-  // --- 1. Conversion History: see history-client.js (Phase 8) ---
+  // --- 1. Conversion History: see history-client.ts (Phase 8) ---
 
   // --- 2. Admin Panel ---
   async function loadAdminUsers() {
