@@ -21,10 +21,10 @@ test("parseConverterErrors splits general and row-level errors without dropping 
     "Row 12: Enter a debit or credit amount."
   ]);
   assert.deepEqual(parsed.general, ["Missing required Excel columns: ATC."]);
-  assert.equal(parsed.rows.get(5).length, 2);
-  assert.equal(parsed.rows.get(5)[0].label, "Vendor TIN");
-  assert.equal(parsed.rows.get(5)[0].message, "Vendor TIN must contain exactly 9 digits.");
-  assert.equal(parsed.rows.get(12)[0].label, null);
+  assert.equal(parsed.rows.get(5)?.length, 2);
+  assert.equal(parsed.rows.get(5)?.[0]?.label, "Vendor TIN");
+  assert.equal(parsed.rows.get(5)?.[0]?.message, "Vendor TIN must contain exactly 9 digits.");
+  assert.equal(parsed.rows.get(12)?.[0]?.label, null);
   assert.equal(parsed.total, 4);
 });
 
@@ -61,8 +61,8 @@ test("resolveErrorColumn finds the real column for a converter error", () => {
     agent: { tin: "987654321", branch: "3333", rdo: "143", name: "AGENT" }
   });
   const parsed = parseConverterErrors(result.errors);
-  const rowError = parsed.rows.get(2)[0];
-  assert.equal(resolveErrorColumn(rowError.message, result.columns), 0);
+  const rowError = parsed.rows.get(2)?.[0];
+  assert.equal(resolveErrorColumn(rowError?.message, result.columns), 0);
 });
 
 test("extractTotals reads the totals a summary names", () => {
@@ -112,8 +112,10 @@ test("buildReconciliationRows holds metadata only and ends with the certificatio
   assert.ok(keys.includes("DAT filename"));
   assert.ok(keys.includes("Total income"));
   assert.ok(keys.includes("Total tax withheld"));
-  assert.ok(keys.every((key) => !/payee|tin\b/i.test(key)));
-  assert.match(rows[rows.length - 1][1], /not a BIR compliance certification/i);
+  // Invariant: every reconciliation row is a [label, value] pair, so key is defined.
+  assert.ok(keys.every((key) => !/payee|tin\b/i.test(key!)));
+  // Invariant: buildReconciliationRows always ends with the two-cell Note row.
+  assert.match(rows[rows.length - 1]![1]!, /not a BIR compliance certification/i);
   assert.ok(rows.every((row) => row.length === 2 && row.every((cell) => typeof cell === "string")));
 });
 

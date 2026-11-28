@@ -16,7 +16,7 @@ All coding agents working on this project must:
 
 1. Review the existing project structure before modifying files.
 2. Understand the existing conversion logic before introducing changes.
-3. Follow the established programming language, architecture, and coding conventions.
+3. Follow the established programming language (TypeScript), architecture, and coding conventions. `npm run typecheck` must pass before declaring work done.
 4. Avoid unnecessary changes to existing working functionality.
 5. Never assume BIR field definitions, delimiters, or file structures.
 6. Refer to approved BIR documentation and sample DAT files as the authoritative specifications.

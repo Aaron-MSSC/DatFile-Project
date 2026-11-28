@@ -541,7 +541,7 @@ type SapSource = {
    */
   function reconcileDat(
     adapted: Pick<SapSource, "rows" | "reconciliation"> | null | undefined,
-    datResult: BuildDatResult | null | undefined
+    datResult: Pick<BuildDatResult, "errors" | "detailCount" | "totalIncome" | "totalWithheld"> | null | undefined
   ): string[] {
     const problems: string[] = [];
     const expected = adapted?.reconciliation;
@@ -571,3 +571,4 @@ export {
   reconcileDat,
   toSource
 };
+export type { PullPlanOk };

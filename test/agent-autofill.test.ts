@@ -1,14 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as A from "../shared/agent-autofill.ts";
 import { buildDat } from "../shared/converter.ts";
 import { createAuthStore } from "../server/auth.ts";
-import { createAuditStore } from "../server/audit.ts";
+import { createAuditStore, type AuditStore } from "../server/audit.ts";
 import { createEntityStore } from "../server/entities.ts";
-import { createServer } from "../server/server.ts";
+import { createServer, type SapBundle } from "../server/server.ts";
+import type { AgentInfo } from "../shared/types.ts";
 
 const ENTITY_A = { tin: "123456789", branch: "0000", rdo: "050", name: "ALPHA TRADING CORP" };
 const ENTITY_A2 = { tin: "123456789", branch: "0001", rdo: "050", name: "ALPHA TRADING CORP - CEBU" };
@@ -59,11 +61,11 @@ test("values the form accepts are accepted by buildDat, and values it rejects ar
     reportType: "1601EQ",
     period: "2026-03"
   };
-  const agentErrors = (agent) => buildDat({ ...base, agent }).errors.filter((error) => /Withholding agent/.test(error));
+  const agentErrors = (agent: AgentInfo) => buildDat({ ...base, agent }).errors.filter((error) => /Withholding agent/.test(error));
   const state = A.applyValues(A.createState(), ENTITY_A, { sourceLabel: "x" }).state;
   assert.equal(state.fields.tin.value, "123-456-789");
   assert.deepEqual(agentErrors(A.toAgent(state)), []);
-  for (const [key, bad] of [["tin", "12345678"], ["branch", "00000"], ["rdo", "05"], ["name", "X".repeat(51)]]) {
+  for (const [key, bad] of [["tin", "12345678"], ["branch", "00000"], ["rdo", "05"], ["name", "X".repeat(51)]] as const) {
     assert.notEqual(A.validateField(key, bad), "", `form rejects ${key}=${bad}`);
     assert.equal(agentErrors({ ...ENTITY_A, [key]: bad }).length, 1, `buildDat rejects ${key}=${bad}`);
   }
@@ -144,16 +146,17 @@ test("entity store upserts by TIN + branch, persists, and keeps invalid hand-edi
   assert.deepEqual(store.list(), []);
 
   const created = await store.upsert({ ...ENTITY_A, tin: "123-456-789" }, "user-1");
-  assert.equal(created.created, true);
+  assert.equal((created as { created?: boolean }).created, true);
   const updated = await store.upsert({ ...ENTITY_A, rdo: "051" }, "user-1");
-  assert.equal(updated.created, false);
-  assert.match((await store.upsert({ ...ENTITY_A, branch: "00000" })).errors.join(" "), /3 or 4 digits/);
+  assert.equal((updated as { created?: boolean }).created, false);
+  // Invariant: an invalid branch code takes the { errors } branch of upsert.
+  assert.match((await store.upsert({ ...ENTITY_A, branch: "00000" })).errors!.join(" "), /3 or 4 digits/);
 
   const reloaded = createEntityStore(file);
   await reloaded.initialize();
   const listed = reloaded.list();
   assert.equal(listed.length, 1);
-  assert.equal(listed[0].rdo, "051");
+  assert.equal(listed[0]?.rdo, "051");
   const onDisk = JSON.parse(await fs.readFile(file, "utf8"));
   assert.equal(onDisk.length, 2, "the invalid hand-edited record is preserved, not silently deleted");
 });
@@ -174,11 +177,11 @@ test("/api/entities: RBAC, validation, upsert, and no TINs in the audit trail", 
   const entities = createEntityStore(path.join(directory, "entities.json"));
   await Promise.all([auth.initialize(), audit.initialize(), entities.initialize()]);
 
-  const server = createServer(auth, audit, { config: { configured: false } }, entities);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = createServer(auth, audit, { config: { configured: false } } as SapBundle, entities);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const call = (method, url, cookie, body) => fetch(`${base}${url}`, {
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (method: string, url: string, cookie?: string | null, body?: unknown) => fetch(`${base}${url}`, {
     method,
     headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body)
@@ -190,7 +193,8 @@ test("/api/entities: RBAC, validation, upsert, and no TINs in the audit trail", 
     name: "Admin User", email: "admin@example.com", password: "Str0ng!Passw0rd"
   });
   assert.equal(registration.status, 201);
-  const cookie = registration.headers.get("set-cookie").split(";")[0];
+  // Invariant: a 201 registration always sets the session cookie.
+  const cookie = registration.headers.get("set-cookie")!.split(";")[0];
 
   assert.deepEqual(await (await call("GET", "/api/entities", cookie)).json(), { entities: [] });
 
@@ -217,10 +221,10 @@ test("/api/entities: RBAC, validation, upsert, and no TINs in the audit trail", 
 
 test("/api/entities answers 503 when the server has no entity store", async (t) => {
   const auth = createAuthStore(path.join(os.tmpdir(), `dat-noentities-${process.pid}.json`));
-  const server = createServer(auth, {}, { config: {} });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = createServer(auth, {} as AuditStore, { config: {} } as SapBundle);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   // Unauthenticated callers still get 401 first; the store check never leaks.
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/entities`);
+  const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/entities`);
   assert.equal(response.status, 401);
 });

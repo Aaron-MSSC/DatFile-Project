@@ -13,7 +13,7 @@ import { createConversionHistoryStore, HistoryError } from "./history.ts";
 import type { ConversionHistoryStore } from "./history.ts";
 
 // The SAP connector settings and the connector built from them.
-type SapBundle = { config: ConnectorConfig; connector: SapConnector };
+export type SapBundle = { config: ConnectorConfig; connector: SapConnector };
 
 // Parsed request body. readJsonBody guarantees a JSON object; the stores
 // validate every field they use, so values stay untyped at this boundary.

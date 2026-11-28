@@ -10,6 +10,9 @@ import {
   validateAtcTaxRate
 } from "../shared/converter.ts";
 
+// The fields these tests read from a JSON schema returned by getJsonSchema.
+type SchemaDoc = { title: string; properties: { formType: { const: string } } };
+
 const headers = [
   "Reporting Month",
   "Vendor TIN",
@@ -145,7 +148,7 @@ test("validates cleaned SAWT withholding-agent name parts against the 30-charact
     ["lastName", "Last Name"],
     ["firstName", "First Name"],
     ["middleName", "Middle Name"]
-  ]) {
+  ] as const) {
     const valid = buildDat({
       headers,
       rows: [row],
@@ -174,7 +177,7 @@ test("validates cleaned SAWT withholding-agent name parts against the 30-charact
     agent: { ...agent, lastName: `${"A".repeat(29)},!` }
   });
   assert.deepEqual(cleaned.errors, []);
-  assert.equal(cleaned.text.split("\r\n")[0].split(",")[5], "A".repeat(29));
+  assert.equal(cleaned.text.split("\r\n")[0]?.split(",")[5], "A".repeat(29));
 });
 
 test("maps SAWT column headings from SAWT.xlsx", () => {
@@ -213,11 +216,11 @@ test("exposes 0619-F, 1601-EQ, 2550M, and 2550Q schemas separately from DAT repo
     "2550Q": "2550Q"
   };
   for (const [schemaId, formType] of Object.entries(expectedFormTypes)) {
-    const schema = await getJsonSchema(schemaId);
+    const schema = (await getJsonSchema(schemaId)) as SchemaDoc;
     assert.equal(schema.properties.formType.const, formType);
   }
 
-  assert.equal((await getJsonSchema("1601EQ-return")).title, "BIR Form 1601-EQ return JSON");
+  assert.equal(((await getJsonSchema("1601EQ-return")) as SchemaDoc).title, "BIR Form 1601-EQ return JSON");
   await assert.rejects(getJsonSchema("1601EQ"), /Unsupported JSON schema/);
 });
 
@@ -774,10 +777,10 @@ test("normalizes column headings and removes special characters from DAT text", 
 });
 
 test("supports ISO, day-first, month-first, and Excel serial dates", () => {
-  assert.equal(parseExcelDate("2024-03-15").getFullYear(), 2024);
-  assert.equal(parseExcelDate("15/03/2024").getMonth(), 2);
-  assert.equal(parseExcelDate("03/15/2024").getDate(), 15);
-  assert.equal(parseExcelDate(45356).getFullYear(), 2024);
+  assert.equal(parseExcelDate("2024-03-15")?.getFullYear(), 2024);
+  assert.equal(parseExcelDate("15/03/2024")?.getMonth(), 2);
+  assert.equal(parseExcelDate("03/15/2024")?.getDate(), 15);
+  assert.equal(parseExcelDate(45356)?.getFullYear(), 2024);
 });
 
 test("validates ATC codes against regatc.dbf and rejects unregistered codes", () => {

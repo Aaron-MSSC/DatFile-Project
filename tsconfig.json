@@ -5,7 +5,7 @@
     "moduleResolution": "nodenext",
     "strict": true,
     "noEmit": true,
-    "allowJs": true,
+    "allowJs": false,
     "checkJs": false,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-// User-facing strings in app.js must use real escapes (\n, ·), not
+// User-facing strings in app.ts must use real escapes (\n, ·), not
 // double-escaped ones that render as literal backslash text.
 const DOUBLE_ESCAPE = /\\\\(n|u[0-9a-fA-F]{4})/;
 
@@ -14,8 +14,8 @@ test("the double-escape detector flags only double escapes", () => {
   assert.equal(DOUBLE_ESCAPE.test(String.raw`a · b`), false);
 });
 
-test("app.js has no double-escaped newline or unicode sequences", () => {
-  const p = path.join(import.meta.dirname, "..", "client", "app.js");
+test("app.ts has no double-escaped newline or unicode sequences", () => {
+  const p = path.join(import.meta.dirname, "..", "client", "app.ts");
   assert.ok(fs.existsSync(p), `${p} is missing`);
   const source = fs.readFileSync(p, "utf8");
   const offenders = source.split(/\r?\n/)

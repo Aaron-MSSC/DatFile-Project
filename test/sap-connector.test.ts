@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,19 +17,26 @@ const env = {
   SAP_BIR_API_CONNECTION: "BU Alpha"
 };
 
-function json(status, body) {
+// The parts of the fetch init the connector sends that these tests read:
+// plain-object headers and a string body (see send/requestToken in sap-connector.ts).
+type FakeInit = { body?: string; headers: Record<string, string>; redirect?: string };
+type FakeOptions = { tokenStatus?: number; apiStatus?: (url: URL, init: FakeInit) => number; documents?: unknown[] };
+
+function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function listing(source, from, to, documents = []) {
+function listing(source: string | null, from: string | null, to: string | null, documents: unknown[] = []) {
   return { companyDB: "TESTDB", source, objectType: "PurchaseInvoice", direction: "purchase", from, to, scannedCount: documents.length + 3, documentCount: documents.length, documents };
 }
 
 // Fake identity provider + BIR API. Records every request.
-function fakeFetch({ tokenStatus = 200, apiStatus = () => 200, documents = [] } = {}) {
-  const calls = [];
+function fakeFetch({ tokenStatus = 200, apiStatus = () => 200, documents = [] }: FakeOptions = {}) {
+  const calls: Array<{ url: string; init: FakeInit }> = [];
   let tokens = 0;
-  const impl = async (url, init) => {
+  // Cast: the connector always calls fetchImpl(url: string, init) with the
+  // FakeInit shape above, so the fake accepts only that, not every fetch overload.
+  const impl = (async (url: string, init: FakeInit) => {
     calls.push({ url, init });
     if (url.startsWith("https://idp.example.test")) {
       tokens += 1;
@@ -42,7 +50,7 @@ function fakeFetch({ tokenStatus = 200, apiStatus = () => 200, documents = [] } 
     if (parsed.pathname.endsWith("/codes")) return json(200, { companyDB: "TESTDB", codes: [{ WTCode: "WC158", OfficialCode: "WC158" }] });
     const p = parsed.searchParams;
     return json(200, listing(p.get("source"), p.get("from"), p.get("to"), p.get("source") === "purchase-invoices" ? documents : []));
-  };
+  }) as unknown as typeof fetch;
   return { impl, calls };
 }
 
@@ -95,14 +103,16 @@ test("pull obtains a documents.read token once and requests each source for the 
 
   const tokenCalls = fake.calls.filter((call) => call.url.startsWith("https://idp."));
   assert.equal(tokenCalls.length, 1, "parallel source requests share one token request");
-  const form = new URLSearchParams(tokenCalls[0].init.body);
+  // Invariant: the length check above guarantees tokenCalls[0].
+  const form = new URLSearchParams(tokenCalls[0]!.init.body);
   assert.equal(form.get("grant_type"), "client_credentials");
   assert.equal(form.get("scope"), "documents.read");
 
   const apiCalls = fake.calls.filter((call) => call.url.startsWith("https://bir-api."));
   assert.equal(apiCalls.length, 3);
   for (const call of apiCalls) {
-    assert.match(call.init.headers.Authorization, /^Bearer token-\d$/);
+    // Invariant: outside dev no-auth mode every API call carries a Bearer Authorization header.
+    assert.match(call.init.headers.Authorization!, /^Bearer token-\d$/);
     assert.equal(call.init.redirect, "error");
   }
   assert.ok(apiCalls.some((call) => call.url === "https://bir-api.example.test/api/v2/withholding-tax/documents?source=purchase-credit-memos&from=2026-04-01&to=2026-06-30"));
@@ -130,7 +140,7 @@ test("a 401 refreshes the token once; failures reject the whole pull with meanin
   const codes = await connector.listCodes();
   assert.equal(codes.codes.length, 1);
 
-  const cases = [
+  const cases: Array<[FakeOptions, string, RegExp]> = [
     [{ tokenStatus: 400 }, "auth", /refused the converter's credentials/],
     [{ apiStatus: () => 403 }, "auth", /documents.read scope/],
     [{ apiStatus: (url) => (url.pathname.endsWith("/codes") ? 200 : 422) }, "limit", /too large. Narrow the date range/],
@@ -171,9 +181,9 @@ test("server routes require a signed-in operator and audit pulls without taxpaye
   const fake = fakeFetch({ documents: [taxpayerDocument], apiStatus: () => (failNext ? 503 : 200) });
   const config = loadConnectorConfig(env);
   const server = createServer(store, audit, { config, connector: createSapConnector(config, { fetchImpl: fake.impl }) });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const base = `http://127.0.0.1:${server.address().port}`;
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const anonymous = await fetch(`${base}/api/connectors/sap/status`);
   assert.equal(anonymous.status, 401);
@@ -184,7 +194,8 @@ test("server routes require a signed-in operator and audit pulls without taxpaye
     body: JSON.stringify({ name: "Operator", email: "operator@example.test", password: "Str0ng!Passw0rd" })
   });
   assert.equal(register.status, 201);
-  const cookie = register.headers.get("set-cookie").split(";")[0];
+  // Invariant: the 201 registration above sets the session cookie; split() always returns at least one element.
+  const cookie = register.headers.get("set-cookie")!.split(";")[0]!;
 
   const status = await (await fetch(`${base}/api/connectors/sap/status`, { headers: { Cookie: cookie } })).json();
   assert.deepEqual(status, { configured: true, connectionName: "BU Alpha", problems: [] });
@@ -217,11 +228,12 @@ test("server routes require a signed-in operator and audit pulls without taxpaye
 
   const entries = audit.getLogs({ limit: 10 }).filter((entry) => entry.action === "SAP_PULL");
   assert.equal(entries.length, 2);
-  assert.equal(entries[0].status, "FAILED");
-  assert.equal(entries[1].status, "SUCCESS");
-  assert.equal(entries[1].reportType, "1601EQ");
-  assert.deepEqual(entries[1].recordCounts, { totalRows: 7, validRecords: 1, errorCount: 0 });
-  assert.match(entries[1].details, /connection=BU Alpha; period=2026-05; range=2026-04-01\.\.2026-06-30/);
+  // Invariant: the length check above guarantees entries[0] and entries[1]; SAP_PULL entries are always written with details.
+  assert.equal(entries[0]!.status, "FAILED");
+  assert.equal(entries[1]!.status, "SUCCESS");
+  assert.equal(entries[1]!.reportType, "1601EQ");
+  assert.deepEqual(entries[1]!.recordCounts, { totalRows: 7, validRecords: 1, errorCount: 0 });
+  assert.match(entries[1]!.details!, /connection=BU Alpha; period=2026-05; range=2026-04-01\.\.2026-06-30/);
 
   const persisted = await fs.readFile(path.join(directory, "audit.json"), "utf8");
   assert.doesNotMatch(persisted, /SECRET SUPPLIER NAME|555-666-777|test-secret-value/);

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,18 +28,18 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   await history.initialize();
 
   const server = createServer(store, audit, undefined, null, history);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
-  t.after(() => new Promise((resolve, reject) => {
+  t.after(() => new Promise<void>((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
   }));
 
-  const address = server.address();
+  const address = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
-  async function post(url, payload, cookie) {
+  async function post(url: string, payload: unknown, cookie?: string) {
     return fetch(`${baseUrl}${url}`, {
       method: "POST",
       headers: {
@@ -49,13 +50,13 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
     });
   }
 
-  async function get(url, cookie) {
+  async function get(url: string, cookie?: string) {
     return fetch(`${baseUrl}${url}`, {
       headers: cookie ? { Cookie: cookie } : {}
     });
   }
 
-  async function patch(url, payload, cookie) {
+  async function patch(url: string, payload: unknown, cookie?: string) {
     return fetch(`${baseUrl}${url}`, {
       method: "PATCH",
       headers: {
@@ -118,12 +119,13 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   assert.equal(adminData.role, "admin");
   assert.equal(adminData.email, "admin@example.com");
   assert.equal("passwordHash" in adminData, false);
-  const adminCookie = adminReg.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const adminCookie = adminReg.headers.get("set-cookie")!.split(";")[0];
 
   // Verify internal user record uses Argon2id and unique salt
   const savedAdmin = store.users.get("admin@example.com");
-  assert.equal(savedAdmin.algorithm, "argon2id");
-  assert.ok(savedAdmin.salt && savedAdmin.salt.length === 32); // 16 bytes hex
+  assert.equal(savedAdmin?.algorithm, "argon2id");
+  assert.ok(savedAdmin?.salt && savedAdmin.salt.length === 32); // 16 bytes hex
 
   // --- 3. Second User Registration (Becomes Standard User) ---
   const userReg = await post("/api/register", {
@@ -134,7 +136,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   assert.equal(userReg.status, 201);
   const userData = (await userReg.json()).user;
   assert.equal(userData.role, "standard");
-  const userCookie = userReg.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const userCookie = userReg.headers.get("set-cookie")!.split(";")[0];
 
   // --- 4. Admin Creates an Auditor User ---
   const auditorCreate = await post("/api/admin/users", {
@@ -153,7 +156,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
     password: "AuditorPassword!1234"
   });
   assert.equal(auditorLogin.status, 200);
-  const auditorCookie = auditorLogin.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const auditorCookie = auditorLogin.headers.get("set-cookie")!.split(";")[0];
 
   // --- 5. RBAC Endpoint Restrictions ---
   // Standard user tries to access admin user list -> 403 Forbidden
@@ -212,7 +216,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
     password: "UserPassword!1234"
   });
   assert.equal(reenabledLogin.status, 200);
-  const reenabledUserCookie = reenabledLogin.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const reenabledUserCookie = reenabledLogin.headers.get("set-cookie")!.split(";")[0];
 
   // --- 7. Admin Password Reset & Invalidation ---
   const resetRes = await post(`/api/admin/users/${userData.id}/reset-password`, {
@@ -237,7 +242,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
     password: "BrandNewPassword!999"
   });
   assert.equal(newPassLogin.status, 200);
-  const currentStdCookie = newPassLogin.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const currentStdCookie = newPassLogin.headers.get("set-cookie")!.split(";")[0];
 
   // --- 8. Account Self-Service Recovery Workflow ---
   const recoverReq = await post("/api/auth/recover-request", { email: "user@example.com" });
@@ -259,7 +265,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
     password: "RecoveredPass!7890"
   });
   assert.equal(recoveredLogin.status, 200);
-  const activeUserCookie = recoveredLogin.headers.get("set-cookie").split(";")[0];
+  // Invariant: the status assertion above means the server set the session cookie.
+  const activeUserCookie = recoveredLogin.headers.get("set-cookie")!.split(";")[0];
 
   // --- 9. Conversion Audit Logging & Strict Taxpayer Privacy ---
   const conversionRes = await post("/api/conversions", {
@@ -287,7 +294,7 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   const auditLogsRes = await get("/api/audit-logs", auditorCookie);
   assert.equal(auditLogsRes.status, 200);
   const logs = (await auditLogsRes.json()).logs;
-  assert.ok(logs.some((l) => l.action === "CONVERSION"));
+  assert.ok(logs.some((l: { action?: string }) => l.action === "CONVERSION"));
 
   // Verify that NO taxpayer identification number (TIN) or sensitive personal names exist anywhere in audit entries
   for (const log of logs) {
@@ -299,7 +306,7 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
   // --- 10. Backward Compatibility: Transparent scrypt to Argon2id Migration ---
   // Create a legacy user with scrypt hash directly in the data store file
   const legacySalt = randomBytes(16);
-  const legacyScryptHash = await scrypt("LegacyPassword!123", legacySalt, 64);
+  const legacyScryptHash = (await scrypt("LegacyPassword!123", legacySalt, 64)) as Buffer;
   const legacyUser = {
     id: randomUUID(),
     name: "Legacy User",
@@ -324,8 +331,8 @@ test("Phase 1: Password security, Argon2id, complexity, RBAC, dashboards, recove
 
   // Verify the record in store was transparently upgraded to Argon2id!
   const upgradedRecord = store.users.get("legacy@example.com");
-  assert.equal(upgradedRecord.algorithm, "argon2id");
-  assert.notEqual(upgradedRecord.salt, legacySalt.toString("hex")); // Fresh salt generated
+  assert.equal(upgradedRecord?.algorithm, "argon2id");
+  assert.notEqual(upgradedRecord?.salt, legacySalt.toString("hex")); // Fresh salt generated
 
   // Second login uses Argon2id and succeeds
   const secondLogin = await post("/api/login", {

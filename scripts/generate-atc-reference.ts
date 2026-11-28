@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { AtcReferenceEntry } from "../shared/atc-reference.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const sourcePath = path.join(root, "Documentation", "regatc.dbf");
@@ -9,20 +10,22 @@ const buffer = fs.readFileSync(sourcePath);
 const headerLength = buffer.readUInt16LE(8);
 const recordLength = buffer.readUInt16LE(10);
 const recordCount = buffer.readUInt32LE(4);
-const fields = [];
+const fields: { name: string; length: number }[] = [];
 
 for (let offset = 32; offset < headerLength && buffer[offset] !== 0x0d; offset += 32) {
   const name = buffer.toString("ascii", offset, offset + 11).replace(/\0.*$/, "");
-  fields.push({ name, length: buffer[offset + 16] });
+  // Invariant: offset < headerLength and the DBF header lies inside the
+  // buffer, so the field-length byte at offset + 16 exists.
+  fields.push({ name, length: buffer[offset + 16]! });
 }
 
-const entries = new Map();
+const entries = new Map<string, AtcReferenceEntry>();
 for (let index = 0; index < recordCount; index++) {
   const recordOffset = headerLength + (index * recordLength);
   if (buffer[recordOffset] === 0x2a) continue;
 
   let fieldOffset = recordOffset + 1;
-  const row = {};
+  const row: Record<string, string> = {};
   for (const field of fields) {
     row[field.name] = buffer
       .toString("ascii", fieldOffset, fieldOffset + field.length)
@@ -41,7 +44,8 @@ for (let index = 0; index < recordCount; index++) {
       f1600: row.F1600 === "Y"
     });
   } else {
-    const entry = entries.get(code);
+    // Invariant: the else branch of !entries.has(code), so the entry exists.
+    const entry = entries.get(code)!;
     if (row.TAX_TYPE && !entry.taxTypes.includes(row.TAX_TYPE)) {
       entry.taxTypes.push(row.TAX_TYPE);
     }

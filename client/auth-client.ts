@@ -1,28 +1,34 @@
-import { DatHistory } from "./history-client.js";
+import { DatHistory } from "./history-client.ts";
+import { laterElement, presentElement, requireElement } from "./dom.ts";
+import type { AuditEntry } from "../server/audit.ts";
+import type { PublicUser } from "../server/auth.ts";
 
-  const authView = document.getElementById("auth-view");
-  const authForm = document.getElementById("auth-form");
-  const nameField = document.getElementById("account-name-field");
-  const confirmPasswordField = document.getElementById("confirm-password-field");
-  const recoveryTokenField = document.getElementById("recovery-token-field");
-  const passwordHint = document.getElementById("password-hint");
-  const nameInput = document.getElementById("account-name");
-  const emailInput = document.getElementById("account-email");
-  const passwordInput = document.getElementById("account-password");
-  const confirmPasswordInput = document.getElementById("confirm-password");
-  const recoveryTokenInput = document.getElementById("recovery-token");
-  const showPasswordInput = document.getElementById("show-password");
-  const authError = document.getElementById("auth-error");
+  // Elements dereferenced while this module sets up use requireElement;
+  // elements first dereferenced later, inside functions, use laterElement;
+  // elements the code null-checks stay nullable lookups.
+  const authView = laterElement("#auth-view");
+  const authForm = requireElement<HTMLFormElement>("#auth-form");
+  const nameField = laterElement("#account-name-field");
+  const confirmPasswordField = laterElement("#confirm-password-field");
+  const recoveryTokenField = laterElement("#recovery-token-field");
+  const passwordHint = laterElement("#password-hint");
+  const nameInput = laterElement<HTMLInputElement>("#account-name");
+  const emailInput = laterElement<HTMLInputElement>("#account-email");
+  const passwordInput = laterElement<HTMLInputElement>("#account-password");
+  const confirmPasswordInput = laterElement<HTMLInputElement>("#confirm-password");
+  const recoveryTokenInput = laterElement<HTMLInputElement>("#recovery-token");
+  const showPasswordInput = requireElement<HTMLInputElement>("#show-password");
+  const authError = laterElement("#auth-error");
   const authInfo = document.getElementById("auth-info");
-  const authButton = document.getElementById("auth-submit");
-  const recoverRequestBtn = document.getElementById("recover-request-button");
-  const authTabs = [...document.querySelectorAll("[data-auth-mode]")];
+  const authButton = laterElement<HTMLButtonElement>("#auth-submit");
+  const recoverRequestBtn = requireElement<HTMLButtonElement>("#recover-request-button");
+  const authTabs = [...document.querySelectorAll<HTMLElement>("[data-auth-mode]")];
 
-  const topbarNav = document.getElementById("topbar-nav");
-  const navButtons = [...document.querySelectorAll("[data-nav-target]")];
-  const userRoleBadge = document.getElementById("user-role-badge");
-  const accountStatus = document.getElementById("account-status");
-  const logoutButton = document.getElementById("logout-button");
+  const topbarNav = laterElement("#topbar-nav");
+  const navButtons = [...document.querySelectorAll<HTMLElement>("[data-nav-target]")];
+  const userRoleBadge = laterElement("#user-role-badge");
+  const accountStatus = laterElement("#account-status");
+  const logoutButton = requireElement<HTMLButtonElement>("#logout-button");
   const breadcrumbCurrent = document.getElementById("breadcrumb-current");
   const menuToggle = document.getElementById("menu-toggle");
   const sidebarBackdrop = document.getElementById("sidebar-backdrop");
@@ -30,29 +36,31 @@ import { DatHistory } from "./history-client.js";
   const navGroups = [...document.querySelectorAll("[data-nav-group]")];
 
   // Dashboard views
+  // Cast: filter(Boolean) drops the null lookups, which TypeScript cannot infer.
   const allViews = [
     document.getElementById("converter-view"),
     document.getElementById("history-view"),
     document.getElementById("admin-view"),
     document.getElementById("audit-view"),
     document.getElementById("status-view")
-  ].filter(Boolean);
+  ].filter(Boolean) as HTMLElement[];
 
   let mode = "login";
-  let currentUser = null;
+  let currentUser: PublicUser | null = null;
 
   authTabs.forEach((tab) => {
-    tab.addEventListener("click", () => setMode(tab.dataset.authMode));
+    // Invariant: the [data-auth-mode] selector only matches tabs that have the attribute.
+    tab.addEventListener("click", () => setMode(tab.dataset.authMode!));
   });
 
   showPasswordInput.addEventListener("change", () => {
     const type = showPasswordInput.checked ? "text" : "password";
-    passwordInput.type = type;
-    confirmPasswordInput.type = type;
+    passwordInput().type = type;
+    confirmPasswordInput().type = type;
   });
 
   // Sidebar drawer (tablet and phone widths)
-  function setDrawer(open) {
+  function setDrawer(open: boolean) {
     document.body.classList.toggle("sidebar-open", open);
     if (menuToggle) menuToggle.setAttribute("aria-expanded", String(open));
   }
@@ -74,11 +82,12 @@ import { DatHistory } from "./history-client.js";
     troubleLink.addEventListener("click", () => setMode("recover"));
   }
 
-  function initials(name) {
+  function initials(name: string) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     if (!parts.length) return "";
-    const first = parts[0][0] || "";
-    const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
+    // Invariant: parts is non-empty (checked above), so parts[0] and parts[parts.length - 1] exist.
+    const first = parts[0]![0] || "";
+    const last = parts.length > 1 ? parts[parts.length - 1]![0] : "";
     return (first + last).toUpperCase();
   }
 
@@ -93,7 +102,8 @@ import { DatHistory } from "./history-client.js";
   // Navigation tab clicks
   navButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
-      switchView(btn.dataset.navTarget);
+      // Invariant: the [data-nav-target] selector only matches buttons that have the attribute.
+      switchView(btn.dataset.navTarget!);
     });
   });
 
@@ -101,7 +111,7 @@ import { DatHistory } from "./history-client.js";
   recoverRequestBtn.addEventListener("click", async () => {
     clearError();
     clearInfo();
-    const email = emailInput.value.trim();
+    const email = emailInput().value.trim();
     if (!email) {
       showError("Please enter your account email first.");
       return;
@@ -121,10 +131,10 @@ import { DatHistory } from "./history-client.js";
       }
       showInfo(`Token generated: ${result.token}\nEnter this token and your new password below.`);
       if (result.token) {
-        recoveryTokenInput.value = result.token;
+        recoveryTokenInput().value = result.token;
       }
     } catch (err) {
-      showError(err.message);
+      showError((err as Error).message);
     } finally {
       recoverRequestBtn.disabled = false;
       recoverRequestBtn.textContent = "Request recovery token";
@@ -136,21 +146,21 @@ import { DatHistory } from "./history-client.js";
     clearError();
     clearInfo();
 
-    if ((mode === "register" || mode === "recover") && passwordInput.value !== confirmPasswordInput.value) {
+    if ((mode === "register" || mode === "recover") && passwordInput().value !== confirmPasswordInput().value) {
       showError("Passwords do not match.");
       return;
     }
 
     if (mode === "register" || mode === "recover") {
-      const complexityErr = validateComplexityClient(passwordInput.value);
+      const complexityErr = validateComplexityClient(passwordInput().value);
       if (complexityErr) {
         showError(complexityErr);
         return;
       }
     }
 
-    authButton.disabled = true;
-    authButton.textContent = mode === "register"
+    authButton().disabled = true;
+    authButton().textContent = mode === "register"
       ? "Creating account..."
       : mode === "recover"
         ? "Updating password..."
@@ -162,9 +172,9 @@ import { DatHistory } from "./history-client.js";
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            email: emailInput.value.trim(),
-            recoveryToken: recoveryTokenInput.value.trim(),
-            newPassword: passwordInput.value
+            email: emailInput().value.trim(),
+            recoveryToken: recoveryTokenInput().value.trim(),
+            newPassword: passwordInput().value
           })
         });
         const result = await response.json();
@@ -173,18 +183,18 @@ import { DatHistory } from "./history-client.js";
         }
         showInfo("Password reset successfully! You can now sign in with your new password.");
         setMode("login");
-        passwordInput.value = "";
-        confirmPasswordInput.value = "";
+        passwordInput().value = "";
+        confirmPasswordInput().value = "";
         return;
       }
 
       const endpoint = mode === "register" ? "/api/register" : "/api/login";
-      const payload = {
-        email: emailInput.value.trim(),
-        password: passwordInput.value
+      const payload: { email: string; password: string; name?: string } = {
+        email: emailInput().value.trim(),
+        password: passwordInput().value
       };
       if (mode === "register") {
-        payload.name = nameInput.value.trim();
+        payload.name = nameInput().value.trim();
       }
 
       const response = await fetch(endpoint, {
@@ -198,9 +208,9 @@ import { DatHistory } from "./history-client.js";
       }
       setupUserSession(result.user);
     } catch (error) {
-      showError(error.message);
+      showError((error as Error).message);
     } finally {
-      authButton.disabled = false;
+      authButton().disabled = false;
       updateButton();
     }
   });
@@ -215,11 +225,11 @@ import { DatHistory } from "./history-client.js";
       window.location.reload();
     } catch (error) {
       logoutButton.disabled = false;
-      accountStatus.textContent = error.message;
+      accountStatus().textContent = (error as Error).message;
     }
   });
 
-  function validateComplexityClient(pwd) {
+  function validateComplexityClient(pwd: string) {
     if (pwd.length < 12) return "Password must be at least 12 characters.";
     if (!/[A-Z]/.test(pwd)) return "Password must include at least one uppercase letter.";
     if (!/[a-z]/.test(pwd)) return "Password must include at least one lowercase letter.";
@@ -228,21 +238,21 @@ import { DatHistory } from "./history-client.js";
     return null;
   }
 
-  function setMode(nextMode) {
+  function setMode(nextMode: string) {
     mode = nextMode;
     const registering = mode === "register";
     const recovering = mode === "recover";
 
-    nameField.classList.toggle("hidden", !registering);
-    confirmPasswordField.classList.toggle("hidden", !registering && !recovering);
-    recoveryTokenField.classList.toggle("hidden", !recovering);
+    nameField().classList.toggle("hidden", !registering);
+    confirmPasswordField().classList.toggle("hidden", !registering && !recovering);
+    recoveryTokenField().classList.toggle("hidden", !recovering);
     recoverRequestBtn.classList.toggle("hidden", !recovering);
-    passwordHint.classList.toggle("hidden", !registering && !recovering);
+    passwordHint().classList.toggle("hidden", !registering && !recovering);
 
-    nameInput.required = registering;
-    confirmPasswordInput.required = registering || recovering;
-    recoveryTokenInput.required = recovering;
-    passwordInput.autocomplete = registering || recovering ? "new-password" : "current-password";
+    nameInput().required = registering;
+    confirmPasswordInput().required = registering || recovering;
+    recoveryTokenInput().required = recovering;
+    passwordInput().autocomplete = registering || recovering ? "new-password" : "current-password";
 
     authTabs.forEach((tab) => {
       const selected = tab.dataset.authMode === mode;
@@ -255,7 +265,7 @@ import { DatHistory } from "./history-client.js";
   }
 
   function updateButton() {
-    authButton.textContent = mode === "register"
+    authButton().textContent = mode === "register"
       ? "Create account"
       : mode === "recover"
         ? "Reset password"
@@ -263,13 +273,13 @@ import { DatHistory } from "./history-client.js";
   }
 
   function clearError() {
-    authError.textContent = "";
-    authError.classList.add("hidden");
+    authError().textContent = "";
+    authError().classList.add("hidden");
   }
 
-  function showError(message) {
-    authError.textContent = message;
-    authError.classList.remove("hidden");
+  function showError(message: string) {
+    authError().textContent = message;
+    authError().classList.remove("hidden");
   }
 
   function clearInfo() {
@@ -279,14 +289,14 @@ import { DatHistory } from "./history-client.js";
     }
   }
 
-  function showInfo(message) {
+  function showInfo(message: string) {
     if (authInfo) {
       authInfo.textContent = message;
       authInfo.classList.remove("hidden");
     }
   }
 
-  function switchView(targetId) {
+  function switchView(targetId: string) {
     allViews.forEach((view) => {
       view.classList.toggle("hidden", view.id !== targetId);
     });
@@ -315,11 +325,11 @@ import { DatHistory } from "./history-client.js";
     }
   }
 
-  function setupUserSession(user) {
+  function setupUserSession(user: PublicUser) {
     currentUser = user;
-    authView.classList.add("hidden");
+    authView().classList.add("hidden");
     document.body.classList.add("is-authenticated");
-    accountStatus.textContent = user.name;
+    accountStatus().textContent = user.name;
     for (const id of ["sidebar-avatar", "user-avatar"]) {
       const avatar = document.getElementById(id);
       if (avatar) avatar.textContent = initials(user.name || user.email);
@@ -327,25 +337,25 @@ import { DatHistory } from "./history-client.js";
     logoutButton.classList.remove("hidden");
 
     // Display role badge
-    userRoleBadge.className = `role-badge ${user.role || "standard"}`;
-    userRoleBadge.textContent = user.role === "admin"
+    userRoleBadge().className = `role-badge ${user.role || "standard"}`;
+    userRoleBadge().textContent = user.role === "admin"
       ? "Administrator"
       : user.role === "auditor"
         ? "Auditor"
         : "Standard User";
-    userRoleBadge.classList.remove("hidden");
+    userRoleBadge().classList.remove("hidden");
 
     // Configure Navigation based on RBAC Role
-    topbarNav.classList.remove("hidden");
+    topbarNav().classList.remove("hidden");
     const isAdmin = user.role === "admin";
     const isAuditor = user.role === "auditor";
     const isStandard = user.role === "standard" || (!isAdmin && !isAuditor);
 
-    document.getElementById("nav-btn-converter").classList.toggle("hidden", isAuditor);
-    document.getElementById("nav-btn-history").classList.remove("hidden");
-    document.getElementById("nav-btn-admin").classList.toggle("hidden", !isAdmin);
-    document.getElementById("nav-btn-audit").classList.toggle("hidden", !isAdmin && !isAuditor);
-    document.getElementById("nav-btn-status").classList.toggle("hidden", !isAdmin && !isAuditor);
+    requireElement("#nav-btn-converter").classList.toggle("hidden", isAuditor);
+    requireElement("#nav-btn-history").classList.remove("hidden");
+    requireElement("#nav-btn-admin").classList.toggle("hidden", !isAdmin);
+    requireElement("#nav-btn-audit").classList.toggle("hidden", !isAdmin && !isAuditor);
+    requireElement("#nav-btn-status").classList.toggle("hidden", !isAdmin && !isAuditor);
     updateNavGroups();
 
     // Initial default view
@@ -371,7 +381,7 @@ import { DatHistory } from "./history-client.js";
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No users found.</td></tr>';
         return;
       }
-      tbody.innerHTML = users.map((u) => {
+      tbody.innerHTML = users.map((u: PublicUser) => {
         const lastLogin = u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never";
         const isActive = u.status === "active";
         return `
@@ -402,7 +412,7 @@ import { DatHistory } from "./history-client.js";
       }).join("");
 
       // Bind dynamic row actions
-      tbody.querySelectorAll(".user-role-select").forEach((sel) => {
+      tbody.querySelectorAll<HTMLSelectElement>(".user-role-select").forEach((sel) => {
         sel.addEventListener("change", async () => {
           const userId = sel.dataset.userId;
           const newRole = sel.value;
@@ -418,13 +428,13 @@ import { DatHistory } from "./history-client.js";
             }
             loadAdminUsers();
           } catch (e) {
-            alert(e.message);
+            alert((e as Error).message);
             loadAdminUsers();
           }
         });
       });
 
-      tbody.querySelectorAll(".toggle-status-btn").forEach((btn) => {
+      tbody.querySelectorAll<HTMLButtonElement>(".toggle-status-btn").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const userId = btn.dataset.userId;
           const nextStatus = btn.dataset.nextStatus;
@@ -440,18 +450,19 @@ import { DatHistory } from "./history-client.js";
             }
             loadAdminUsers();
           } catch (e) {
-            alert(e.message);
+            alert((e as Error).message);
           }
         });
       });
 
-      tbody.querySelectorAll(".trigger-reset-btn").forEach((btn) => {
+      tbody.querySelectorAll<HTMLButtonElement>(".trigger-reset-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const resetCard = document.getElementById("admin-reset-card");
-          document.getElementById("admin-reset-user-id").value = btn.dataset.userId;
-          document.getElementById("admin-reset-target-user").textContent = `Setting new password for: ${btn.dataset.userEmail}`;
-          document.getElementById("admin-reset-error").classList.add("hidden");
-          document.getElementById("admin-reset-password-input").value = "";
+          const resetCard = requireElement("#admin-reset-card");
+          // Invariant: every .trigger-reset-btn is rendered above with a data-user-id attribute.
+          requireElement<HTMLInputElement>("#admin-reset-user-id").value = btn.dataset.userId!;
+          requireElement("#admin-reset-target-user").textContent = `Setting new password for: ${btn.dataset.userEmail}`;
+          requireElement("#admin-reset-error").classList.add("hidden");
+          requireElement<HTMLInputElement>("#admin-reset-password-input").value = "";
           resetCard.classList.remove("hidden");
         });
       });
@@ -464,8 +475,8 @@ import { DatHistory } from "./history-client.js";
   const toggleCreateUserBtn = document.getElementById("toggle-create-user-btn");
   const adminCreateUserCard = document.getElementById("admin-create-user-card");
   const cancelCreateUserBtn = document.getElementById("cancel-create-user-btn");
-  const adminCreateUserForm = document.getElementById("admin-create-user-form");
-  const adminCreateError = document.getElementById("admin-create-error");
+  const adminCreateUserForm = document.querySelector<HTMLFormElement>("#admin-create-user-form");
+  const adminCreateError = laterElement("#admin-create-error");
 
   if (toggleCreateUserBtn && adminCreateUserCard) {
     toggleCreateUserBtn.addEventListener("click", () => {
@@ -482,16 +493,16 @@ import { DatHistory } from "./history-client.js";
   if (adminCreateUserForm) {
     adminCreateUserForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      adminCreateError.classList.add("hidden");
-      const name = document.getElementById("new-user-name").value.trim();
-      const email = document.getElementById("new-user-email").value.trim();
-      const role = document.getElementById("new-user-role").value;
-      const password = document.getElementById("new-user-password").value;
+      adminCreateError().classList.add("hidden");
+      const name = requireElement<HTMLInputElement>("#new-user-name").value.trim();
+      const email = requireElement<HTMLInputElement>("#new-user-email").value.trim();
+      const role = requireElement<HTMLSelectElement>("#new-user-role").value;
+      const password = requireElement<HTMLInputElement>("#new-user-password").value;
 
       const compErr = validateComplexityClient(password);
       if (compErr) {
-        adminCreateError.textContent = compErr;
-        adminCreateError.classList.remove("hidden");
+        adminCreateError().textContent = compErr;
+        adminCreateError().classList.remove("hidden");
         return;
       }
 
@@ -505,11 +516,11 @@ import { DatHistory } from "./history-client.js";
         if (!resp.ok) throw new Error(result.error || "Failed to create user.");
 
         adminCreateUserForm.reset();
-        adminCreateUserCard.classList.add("hidden");
+        presentElement(adminCreateUserCard, "#admin-create-user-card").classList.add("hidden");
         loadAdminUsers();
       } catch (err) {
-        adminCreateError.textContent = err.message;
-        adminCreateError.classList.remove("hidden");
+        adminCreateError().textContent = (err as Error).message;
+        adminCreateError().classList.remove("hidden");
       }
     });
   }
@@ -518,7 +529,7 @@ import { DatHistory } from "./history-client.js";
   const adminResetForm = document.getElementById("admin-reset-form");
   const cancelResetPasswordBtn = document.getElementById("cancel-reset-password-btn");
   const adminResetCard = document.getElementById("admin-reset-card");
-  const adminResetError = document.getElementById("admin-reset-error");
+  const adminResetError = laterElement("#admin-reset-error");
 
   if (cancelResetPasswordBtn && adminResetCard) {
     cancelResetPasswordBtn.addEventListener("click", () => {
@@ -529,14 +540,14 @@ import { DatHistory } from "./history-client.js";
   if (adminResetForm) {
     adminResetForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      adminResetError.classList.add("hidden");
-      const userId = document.getElementById("admin-reset-user-id").value;
-      const newPassword = document.getElementById("admin-reset-password-input").value;
+      adminResetError().classList.add("hidden");
+      const userId = requireElement<HTMLInputElement>("#admin-reset-user-id").value;
+      const newPassword = requireElement<HTMLInputElement>("#admin-reset-password-input").value;
 
       const compErr = validateComplexityClient(newPassword);
       if (compErr) {
-        adminResetError.textContent = compErr;
-        adminResetError.classList.remove("hidden");
+        adminResetError().textContent = compErr;
+        adminResetError().classList.remove("hidden");
         return;
       }
 
@@ -549,11 +560,11 @@ import { DatHistory } from "./history-client.js";
         const result = await resp.json();
         if (!resp.ok) throw new Error(result.error || "Failed to reset password.");
 
-        adminResetCard.classList.add("hidden");
+        presentElement(adminResetCard, "#admin-reset-card").classList.add("hidden");
         alert("Password updated successfully.");
       } catch (err) {
-        adminResetError.textContent = err.message;
-        adminResetError.classList.remove("hidden");
+        adminResetError().textContent = (err as Error).message;
+        adminResetError().classList.remove("hidden");
       }
     });
   }
@@ -576,7 +587,7 @@ import { DatHistory } from "./history-client.js";
         tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No audit logs recorded yet.</td></tr>';
         return;
       }
-      tbody.innerHTML = logs.map((l) => {
+      tbody.innerHTML = logs.map((l: AuditEntry) => {
         const counts = l.recordCounts ? `${l.recordCounts.validRecords || 0} valid / ${l.recordCounts.totalRows || 0} rows` : "-";
         const totals = l.controlTotals ? Object.entries(l.controlTotals).map(([k, v]) => `${k}: ${v}`).join(", ") : "-";
         const dateStr = new Date(l.timestamp).toLocaleString();
@@ -612,14 +623,14 @@ import { DatHistory } from "./history-client.js";
       const uptimeHours = Math.floor(data.uptimeSeconds / 3600);
       const uptimeMins = Math.floor((data.uptimeSeconds % 3600) / 60);
       const uptimeSecs = data.uptimeSeconds % 60;
-      document.getElementById("metric-uptime").textContent = `${uptimeHours}h ${uptimeMins}m ${uptimeSecs}s`;
-      document.getElementById("metric-node").textContent = data.nodeVersion || "-";
+      requireElement("#metric-uptime").textContent = `${uptimeHours}h ${uptimeMins}m ${uptimeSecs}s`;
+      requireElement("#metric-node").textContent = data.nodeVersion || "-";
 
       const memoryMb = Math.round(data.memoryUsage.rss / 1024 / 1024);
-      document.getElementById("metric-memory").textContent = `${memoryMb} MB RSS`;
+      requireElement("#metric-memory").textContent = `${memoryMb} MB RSS`;
 
-      document.getElementById("metric-users").textContent = data.totalUsers ?? "-";
-      document.getElementById("metric-conversions").textContent = data.totalConversions ?? "-";
+      requireElement("#metric-users").textContent = data.totalUsers ?? "-";
+      requireElement("#metric-conversions").textContent = data.totalConversions ?? "-";
     } catch {
       // Ignored
     }
@@ -630,15 +641,16 @@ import { DatHistory } from "./history-client.js";
     refreshStatusBtn.addEventListener("click", loadSystemStatus);
   }
 
-  function escapeHtml(str) {
+  function escapeHtml(str: unknown) {
     if (typeof str !== "string") return str;
+    // Cast and invariant: the pattern matches only the five characters mapped here.
     return str.replace(/[&<>"']/g, (m) => ({
       "&": "&amp;",
       "<": "&lt;",
       ">": "&gt;",
       '"': "&quot;",
       "'": "&#39;"
-    }[m]));
+    } as Record<string, string>)[m]!);
   }
 
   // Replaces the former global DatAuth object.

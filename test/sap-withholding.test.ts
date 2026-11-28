@@ -8,6 +8,7 @@ import {
   reconcileDat,
   toSource
 } from "../shared/sap-withholding.ts";
+import type { PullPlanOk } from "../shared/sap-withholding.ts";
 
 // Fictitious SAP data. TINs, names and codes are test values only.
 const approved = MAPPING_PROFILES.map((profile) => ({ ...profile, status: "approved" }));
@@ -19,8 +20,10 @@ const codes = [
   { WTCode: "PAY01", WTName: "On payment", OfficialCode: "WC158", Category: "wtcc_Payment" }
 ];
 
+type Doc = ReturnType<typeof doc>;
+
 let nextEntry = 1;
-function doc(objectType, overrides = {}, lines = null) {
+function doc(objectType: string, overrides: Record<string, unknown> = {}, lines: Record<string, unknown>[] | null = null) {
   const docEntry = nextEntry++;
   return {
     sourceIdentity: { companyDB: "TESTDB", objectType, docEntry, docNum: 5000 + docEntry, series: 1, branchId: 1 },
@@ -41,8 +44,9 @@ function doc(objectType, overrides = {}, lines = null) {
   };
 }
 
-function pull({ reportType = "1601EQ", period = "2026-03", invoices = [], credits = [] } = {}) {
-  const plan = pullPlan(reportType, period);
+function pull({ reportType = "1601EQ", period = "2026-03", invoices = [], credits = [] }: { reportType?: string; period?: string; invoices?: Doc[]; credits?: Doc[] } = {}) {
+  // Cast: every test passes a supported report type and a valid period, so the plan succeeds.
+  const plan = pullPlan(reportType, period) as PullPlanOk;
   const [invoiceSource, creditSource] = plan.sources;
   return {
     connection: { name: "SAP Business One", companyDB: "TESTDB" },
@@ -52,24 +56,28 @@ function pull({ reportType = "1601EQ", period = "2026-03", invoices = [], credit
     to: plan.to,
     codes,
     listings: [
-      { source: invoiceSource, from: plan.from, to: plan.to, documents: invoices },
-      { source: creditSource, from: plan.from, to: plan.to, documents: credits }
+      // Invariant: every PULL_REPORTS entry lists an invoice source and a credit-memo source.
+      { source: invoiceSource!, from: plan.from, to: plan.to, documents: invoices },
+      { source: creditSource!, from: plan.from, to: plan.to, documents: credits }
     ]
   };
 }
 
 test("pull plans cover the calendar quarter or month of the selected period", () => {
   assert.deepEqual(
-    (({ from, to, sources }) => ({ from, to, sources }))(pullPlan("1601EQ", "2026-08")),
+    // Cast: a supported report type with a valid period always returns the full plan.
+    (({ from, to, sources }) => ({ from, to, sources }))(pullPlan("1601EQ", "2026-08") as PullPlanOk),
     { from: "2026-07-01", to: "2026-09-30", sources: ["purchase-invoices", "purchase-credit-memos"] }
   );
-  const monthly = pullPlan("2550M", "2028-02");
+  const monthly = pullPlan("2550M", "2028-02") as PullPlanOk;
   assert.equal(monthly.from, "2028-02-01");
   assert.equal(monthly.to, "2028-02-29");
   assert.deepEqual(monthly.sources, ["sales-invoices", "sales-credit-memos"]);
-  assert.equal(pullPlan("2550Q", "2026-12").from, "2026-10-01");
-  assert.match(pullPlan("1600VT", "2026-01").errors[0], /not available/);
-  assert.match(pullPlan("1601EQ", "2026-13").errors[0], /valid reporting month/);
+  // Casts: supported report types with valid periods always return the full plan.
+  assert.equal((pullPlan("2550Q", "2026-12") as PullPlanOk).from, "2026-10-01");
+  // errors[0] is the message under test; a missing one makes assert.match throw, failing the test.
+  assert.match(pullPlan("1600VT", "2026-01").errors[0]!, /not available/);
+  assert.match(pullPlan("1601EQ", "2026-13").errors[0]!, /valid reporting month/);
 });
 
 test("profiles are pending approval and block conversion while preview still works", () => {
@@ -140,8 +148,9 @@ test("reconcileDat reports count and total discrepancies", () => {
   const adapted = toSource(pull({ invoices: [doc("PurchaseInvoice")] }), { reportType: "1601EQ", profiles: approved });
   const problems = reconcileDat(adapted, { errors: [], detailCount: 2, totalIncome: "1.00", totalWithheld: "10.00" });
   assert.equal(problems.length, 2);
-  assert.match(problems[0], /2 detail records/);
-  assert.match(problems[1], /total income 1.00/);
+  // Invariant: the length check above guarantees problems[0] and problems[1].
+  assert.match(problems[0]!, /2 detail records/);
+  assert.match(problems[1]!, /total income 1.00/);
 });
 
 test("never assumes a TIN, branch, ATC or amount and names the SAP document", () => {
@@ -180,8 +189,8 @@ test("excluded documents are left out and reported in the review list", () => {
 
   const adapted = toSource(source, { reportType: "1601EQ", profiles: approved, excluded: [documentKey(bad)] });
   assert.deepEqual(adapted.errors, []);
-  assert.equal(adapted.reconciliation.excludedDocuments, 1);
-  assert.equal(adapted.documents.find((item) => item.key === documentKey(bad)).included, false);
+  assert.equal(adapted.reconciliation?.excludedDocuments, 1);
+  assert.equal(adapted.documents.find((item) => item.key === documentKey(bad))?.included, false);
   assert.equal(adapted.rows.length, 1);
 
   const none = toSource(source, { reportType: "1601EQ", profiles: approved, excluded: [documentKey(good), documentKey(bad)] });
@@ -202,7 +211,7 @@ test("credit memos exceeding invoices block the payee; zero-net groups are noted
   assert.deepEqual(zero.errors, []);
   assert.equal(zero.rows.length, 1);
   assert.match(zero.notes.join("\n"), /net to zero/);
-  assert.equal(zero.reconciliation.matches, true);
+  assert.equal(zero.reconciliation?.matches, true);
 });
 
 test("different names for one TIN, a mismatched report and an incomplete pull are refused", () => {
@@ -212,7 +221,8 @@ test("different names for one TIN, a mismatched report and an incomplete pull ar
   assert.match(names.errors.join("\n"), /2 different business partner names/);
 
   const wrongReport = toSource(pull({ invoices: [doc("PurchaseInvoice")] }), { reportType: "2550Q", profiles: approved });
-  assert.match(wrongReport.errors[0], /pulled for 1601EQ/);
+  // errors[0] is the message under test; a missing one makes assert.match throw, failing the test.
+  assert.match(wrongReport.errors[0]!, /pulled for 1601EQ/);
 
   const incomplete = pull({ invoices: [doc("PurchaseInvoice")] });
   incomplete.listings.pop();
@@ -225,7 +235,7 @@ test("warns, without changing SAP amounts, when withheld differs from taxable ×
   }), { reportType: "1601EQ", profiles: approved });
   assert.deepEqual(adapted.errors, []);
   assert.match(adapted.warnings.join("\n"), /differs from taxable 1000.00 × 1.00%/);
-  assert.equal(adapted.rows[0][10], "12.00");
+  assert.equal(adapted.rows[0]?.[10], "12.00");
 });
 
 test("SAWT 2550M uses AR documents and produces a DAT that buildDat accepts", () => {
@@ -236,7 +246,8 @@ test("SAWT 2550M uses AR documents and produces a DAT that buildDat accepts", ()
       { WTCode: "WC158", Rate: 1, TaxableAmount: 5000, WTAmount: 50 }
     ])]
   });
-  source.listings[0].documents[0].document.WTAmount = 50;
+  // Invariant: pull() always builds the invoice listing first, and one invoice was passed.
+  source.listings[0]!.documents[0]!.document.WTAmount = 50;
   const adapted = toSource(source, { reportType: "2550M", profiles: approved });
   assert.deepEqual(adapted.errors, []);
 

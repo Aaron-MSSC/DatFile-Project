@@ -1,5 +1,6 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,14 +8,15 @@ import { createHash } from "node:crypto";
 import { createConversionHistoryStore, HistoryError } from "../server/history.ts";
 import { createAuthStore } from "../server/auth.ts";
 import { createAuditStore } from "../server/audit.ts";
-import { createServer } from "../server/server.ts";
+import { createServer, type SapBundle } from "../server/server.ts";
+import type { BuildDatResult } from "../shared/types.ts";
 import { buildDat } from "../shared/converter.ts";
 import { datFileFacts } from "../shared/ui-helpers.ts";
 
 const AGENT = { tin: "987654321", branch: "3333", rdo: "143", name: "CONDE CRISTINA MONDELO" };
 const PAYEE_TIN = "123456789";
 
-function sha256(text) {
+function sha256(text: string | Buffer) {
   return createHash("sha256").update(text).digest("hex");
 }
 
@@ -29,7 +31,7 @@ function sampleDat() {
   });
 }
 
-function successBody(result, overrides = {}) {
+function successBody(result: BuildDatResult, overrides: Record<string, unknown> = {}) {
   const facts = datFileFacts(result.text);
   return {
     sourceMode: "data-only",
@@ -46,7 +48,7 @@ function successBody(result, overrides = {}) {
   };
 }
 
-async function tempStore(t) {
+async function tempStore(t: TestContext) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dat-history-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const filePath = path.join(directory, "conversion-history.json");
@@ -74,14 +76,15 @@ test("records SUCCESS, FAILED and BLOCKED attempts with a Doc Control No. only o
   }, ADMIN);
 
   assert.equal(store.records.length, 3);
-  assert.match(ok.docControlNo, /^DCN-\d{4}-000001$/);
+  // Invariant: SUCCESS records always receive a Doc Control No.
+  assert.match(ok.docControlNo!, /^DCN-\d{4}-000001$/);
   assert.equal(failed.docControlNo, null);
   assert.equal(blocked.reasonCategory, "RECONCILIATION_MISMATCH");
   assert.equal(blocked.source.kind, "SAP_PULL");
   assert.deepEqual(blocked.source.dateRange, { from: "2024-01-01", to: "2024-03-31" });
-  assert.equal(ok.datFile.lineEndings, "CRLF");
-  assert.equal(ok.datFile.recordCount, 3);
-  assert.equal(ok.source.workbookSha256, sha256("workbook bytes"));
+  assert.equal(ok.datFile?.lineEndings, "CRLF");
+  assert.equal(ok.datFile?.recordCount, 3);
+  assert.equal((ok.source as { workbookSha256?: string | null }).workbookSha256, sha256("workbook bytes"));
   assert.equal("subjectKey" in ok, false);
 });
 
@@ -121,7 +124,7 @@ test("a later success for the same agent, form and period supersedes the earlier
   assert.equal(otherAgent.supersedes, null);
   assert.equal(failedRetry.supersedes, null);
   assert.equal(second.supersedes, first.id);
-  assert.equal(store.get(first.id).supersededBy, second.id);
+  assert.equal(store.get(first.id)?.supersededBy, second.id);
   assert.deepEqual(store.chainFor(second.id).map((item) => item.id), [first.id, second.id]);
   // A Standard User sees only their own part of the chain.
   assert.deepEqual(store.chainFor(first.id, STANDARD.id).map((item) => item.id), [first.id]);
@@ -168,7 +171,8 @@ test("the supersession key survives a restart and is not stored in plain form", 
   await reopened.initialize();
   const second = await reopened.record(successBody(result), STANDARD);
   assert.equal(second.supersedes, first.id);
-  assert.match(second.docControlNo, /-000002$/);
+  // Invariant: SUCCESS records always receive a Doc Control No.
+  assert.match(second.docControlNo!, /-000002$/);
 });
 
 test("history reconciles one-to-one with CONVERSION audit entries", async (t) => {
@@ -200,17 +204,18 @@ test("HTTP: history is written before download, scoped by role, verifiable and r
   const audit = createAuditStore(path.join(directory, "audit.json"));
   const history = createConversionHistoryStore(path.join(directory, "conversion-history.json"));
   await Promise.all([auth.initialize(), audit.initialize(), history.initialize()]);
-  const server = createServer(auth, audit, { config: { configured: false } }, null, history);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = createServer(auth, audit, { config: { configured: false } } as SapBundle, null, history);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  const request = (method, url, cookie, body) => fetch(`${baseUrl}${url}`, {
+  const request = (method: string, url: string, cookie?: string | null, body?: unknown) => fetch(`${baseUrl}${url}`, {
     method,
     headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
-  const cookieOf = (response) => response.headers.get("set-cookie").split(";")[0];
+  // Invariant: callers pass only successful register/login responses, which set the session cookie.
+  const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0];
 
   const adminRes = await request("POST", "/api/register", null, { name: "Admin", email: "admin@example.com", password: "AdminPassword!123" });
   assert.equal(adminRes.status, 201);
@@ -219,7 +224,7 @@ test("HTTP: history is written before download, scoped by role, verifiable and r
     const created = await request("POST", "/api/admin/users", adminCookie, { name: email, email, role, password: "UserPassword!1234" });
     assert.equal(created.status, 201);
   }
-  const login = async (email) => cookieOf(await request("POST", "/api/login", null, { email, password: "UserPassword!1234" }));
+  const login = async (email: string) => cookieOf(await request("POST", "/api/login", null, { email, password: "UserPassword!1234" }));
   const stdCookie = await login("std@example.com");
   const otherCookie = await login("other@example.com");
   const auditorCookie = await login("auditor@example.com");
@@ -260,11 +265,11 @@ test("HTTP: history is written before download, scoped by role, verifiable and r
 
   // Role scope: Standard Users see their own records; Auditors see all.
   const own = (await (await request("GET", "/api/conversions", stdCookie)).json()).records;
-  assert.deepEqual(own.map((item) => item.id), [record.id]);
+  assert.deepEqual(own.map((item: { id: string }) => item.id), [record.id]);
   const all = (await (await request("GET", "/api/conversions", auditorCookie)).json()).records;
   assert.equal(all.length, 2);
   const filtered = (await (await request("GET", "/api/conversions?outcome=BLOCKED", auditorCookie)).json()).records;
-  assert.deepEqual(filtered.map((item) => item.outcome), ["BLOCKED"]);
+  assert.deepEqual(filtered.map((item: { outcome: string }) => item.outcome), ["BLOCKED"]);
   assert.equal((await request("GET", `/api/conversions/${record.id}`, otherCookie)).status, 404);
   const detail = await (await request("GET", `/api/conversions/${record.id}`, auditorCookie)).json();
   assert.equal(detail.record.id, record.id);
@@ -273,7 +278,7 @@ test("HTTP: history is written before download, scoped by role, verifiable and r
   // Verifying the downloaded DAT bytes finds the conversion.
   const downloadedHash = sha256(Buffer.from(result.text, "utf8"));
   const verify = await (await request("GET", `/api/conversions/verify?sha256=${downloadedHash}`, stdCookie)).json();
-  assert.deepEqual(verify.matches.map((item) => item.id), [record.id]);
+  assert.deepEqual(verify.matches.map((item: { id: string }) => item.id), [record.id]);
   const tampered = sha256(result.text.replace("62.50", "62.51"));
   assert.deepEqual((await (await request("GET", `/api/conversions/verify?sha256=${tampered}`, stdCookie)).json()).matches, []);
   assert.equal((await request("GET", "/api/conversions/verify?sha256=xyz", stdCookie)).status, 400);
@@ -294,7 +299,8 @@ test("HTTP: history is written before download, scoped by role, verifiable and r
   // Audit entries carry the conversion ID and no taxpayer identifiers.
   const conversionAudit = audit.logs.filter((entry) => entry.action === "CONVERSION");
   assert.equal(conversionAudit.length, 2);
-  assert.ok(conversionAudit.some((entry) => entry.details.includes(`conversionId=${record.id}`)));
+  // Invariant: CONVERSION audit entries are always written with a details string.
+  assert.ok(conversionAudit.some((entry) => entry.details!.includes(`conversionId=${record.id}`)));
   assert.equal(JSON.stringify(conversionAudit).includes(AGENT.tin), false);
 
   // System status reports the chain check.
@@ -309,16 +315,17 @@ test("HTTP: without a history store, conversions cannot be recorded", async (t) 
   const auth = createAuthStore(path.join(directory, "users.json"));
   const audit = createAuditStore(path.join(directory, "audit.json"));
   await Promise.all([auth.initialize(), audit.initialize()]);
-  const server = createServer(auth, audit, { config: { configured: false } });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = createServer(auth, audit, { config: { configured: false } } as SapBundle);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const reg = await fetch(`${baseUrl}/api/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name: "Admin", email: "admin@example.com", password: "AdminPassword!123" })
   });
-  const cookie = reg.headers.get("set-cookie").split(";")[0];
+  // Invariant: registration of the first user succeeds and sets the session cookie; split() always returns at least one element.
+  const cookie = reg.headers.get("set-cookie")!.split(";")[0]!;
   const res = await fetch(`${baseUrl}/api/conversions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },

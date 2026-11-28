@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { AuthStore } from "../server/auth.ts";
 import { createServer } from "../server/server.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -17,7 +19,7 @@ test("bundle exists, is under 600 KB, and does not embed SheetJS", () => {
 test("client sources have no window.Dat globals", () => {
   const clientDir = path.join(root, "client");
   assert.ok(fs.existsSync(clientDir), `${clientDir} is missing`);
-  const offenders = [];
+  const offenders: string[] = [];
   for (const entry of fs.readdirSync(clientDir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const file = path.join(entry.parentPath, entry.name);
@@ -33,11 +35,11 @@ test("schemas resolve when cwd is not the project root", async (t) => {
   process.chdir(os.tmpdir());
   t.after(() => process.chdir(cwd));
 
-  const server = createServer({});
+  const server = createServer({} as AuthStore);
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/schemas/2550M.schema.json`);
+  const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/schemas/2550M.schema.json`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).properties.formType.const, "2550M");
 });

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDat, extractReportLayout, splitTinBranch } from "../shared/converter.ts";
+import type { Cell } from "../shared/types.ts";
 
 // Synthetic BIR alphalist layouts modelled on Documentation/BIR/BIR REPORTS.
 // All TINs and names are fictitious.
@@ -18,7 +19,7 @@ const HEADER = [
 
 const agent = { tin: "987654321", branch: "3333", rdo: "143", name: "SAMPLE AGENT CORP" };
 
-function mapLayout(details, grandTotal = ["Grand Total", 1350, 14, "END OF REPORT", "I declare...", "Signature", "", "", ""]) {
+function mapLayout(details: Cell[][], grandTotal: Cell[] = ["Grand Total", 1350, 14, "END OF REPORT", "I declare...", "Signature", "", "", ""]) {
   return [
     ["BIR FORM\nMONTHLY ALPHALIST OF PAYEES (MAP)\nFOR THE MONTH OF MARCH 2026", "TIN: 987-654-321-3333", "RDO CODE: 143", "WITHHOLDING AGENT'S NAME: SAMPLE AGENT CORP", "", "", "", "", ""],
     HEADER,
@@ -54,9 +55,9 @@ test("reads a MAP report layout, pre-fills agent metadata, reconciles the Grand 
     reportTitle: "MAP"
   });
   assert.deepEqual(layout.rowNumbers, [3, 4]);
-  assert.equal(layout.reconciliation.matches, true);
-  assert.equal(layout.reconciliation.method, "order");
-  assert.equal(layout.reconciliation.reportIncome, "1350.00");
+  assert.equal(layout.reconciliation?.matches, true);
+  assert.equal(layout.reconciliation?.method, "order");
+  assert.equal(layout.reconciliation?.reportIncome, "1350.00");
 
   const result = buildDat({ ...layout, reportType: "1600VT", period: "2026-03", agent });
   assert.deepEqual(result.errors, []);
@@ -70,8 +71,9 @@ test("reads a MAP report layout, pre-fills agent metadata, reconciles the Grand 
 
 test("reads explicit registered-name and revenue-district labels from the report title block", () => {
   const matrix = mapLayout(DETAILS).map((row) => [...row]);
-  matrix[0][2] = "REVENUE DISTRICT OFFICE CODE: 042";
-  matrix[0][3] = "REGISTERED NAME: SAMPLE COMPANY LTD";
+  // Invariant: mapLayout always returns the title row first.
+  matrix[0]![2] = "REVENUE DISTRICT OFFICE CODE: 042";
+  matrix[0]![3] = "REGISTERED NAME: SAMPLE COMPANY LTD";
   const layout = extractReportLayout(matrix, { reportType: "1600VT" });
 
   assert.equal(layout.metadata.agentRdo, "042");
@@ -100,8 +102,8 @@ test("reads merged SAWT-style headings and reconciles totals that sit under thei
   assert.deepEqual(layout.errors, []);
   assert.equal(layout.rows.length, 1);
   assert.deepEqual(layout.rowNumbers, [6]);
-  assert.equal(layout.reconciliation.method, "column");
-  assert.equal(layout.reconciliation.matches, true);
+  assert.equal(layout.reconciliation?.method, "column");
+  assert.equal(layout.reconciliation?.matches, true);
   assert.match(layout.notes.join(" "), /1 blank row/);
 
   const result = buildDat({ ...layout, reportType: "2550M", period: "2026-03", agent });
@@ -114,7 +116,7 @@ test("flags a Grand Total that does not match the detail rows", () => {
     mapLayout(DETAILS, ["Grand Total", 9999, 14, "END OF REPORT", "", "", "", "", ""]),
     { reportType: "1600VT" }
   );
-  assert.equal(layout.reconciliation.matches, false);
+  assert.equal(layout.reconciliation?.matches, false);
   assert.match(layout.errors.join("\n"), /Grand Total mismatch: the report shows income 9999\.00/);
 });
 
@@ -131,7 +133,7 @@ test("does not split combined individual names or assume missing branch codes", 
   assert.match(text, /Row 4: Taxpayer Identification No\. must be in XXX-XXX-XXX-BBBB form/);
   assert.match(text, /Row 5: the payee has neither a Corporation/);
   // The combined name is never written into a name column.
-  assert.deepEqual(layout.rows[0].slice(2, 6), ["", "", "", ""]);
+  assert.deepEqual(layout.rows[0]?.slice(2, 6), ["", "", "", ""]);
 });
 
 test("refuses layouts whose data does not line up with the headings", () => {
@@ -141,16 +143,19 @@ test("refuses layouts whose data does not line up with the headings", () => {
   ]), { reportType: "1600VT" });
 
   assert.equal(layout.errors.length, 1);
-  assert.match(layout.errors[0], /column\(s\) J, K, L, which sit under no BIR column heading/);
+  // Invariant: the length check above guarantees errors[0].
+  assert.match(layout.errors[0]!, /column\(s\) J, K, L, which sit under no BIR column heading/);
   assert.equal(layout.headers.length, 0);
 });
 
 test("reports a missing header row, an unsupported report, and a title mismatch", () => {
   const noHeader = extractReportLayout([["Vendor TIN", "ATC"], ["123456789", "WC158"]], { reportType: "1600VT" });
-  assert.match(noHeader.errors[0], /No BIR alphalist header row was found/);
+  // errors[0] is the message under test; if it were missing, assert.match would throw on undefined and fail the test.
+  assert.match(noHeader.errors[0]!, /No BIR alphalist header row was found/);
 
   const ledger = extractReportLayout(mapLayout(DETAILS), { reportType: "GJ" });
-  assert.match(ledger.errors[0], /supports the MAP \(1600VT\), QAP \(1601EQ\) and SAWT/);
+  // As above: a missing errors[0] still fails the test inside assert.match.
+  assert.match(ledger.errors[0]!, /supports the MAP \(1600VT\), QAP \(1601EQ\) and SAWT/);
 
   const mismatch = extractReportLayout(mapLayout(DETAILS), { reportType: "1601EQ" });
   assert.match(mismatch.warnings.join(" "), /title says MAP, but the selected report is 1601EQ/);
