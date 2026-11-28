@@ -22,7 +22,7 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^24",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
