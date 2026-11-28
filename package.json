@@ -8,9 +8,10 @@
     "node": ">=24.2"
   },
   "scripts": {
-    "build:client": "esbuild client/main.js --bundle --format=iife --target=es2022 --sourcemap --external:node:* --outfile=public/build/app.js",
+    "build:client": "esbuild client/main.js --bundle --format=iife --target=es2022 --sourcemap --external:node:* --log-override:empty-import-meta=silent --outfile=public/build/app.js",
     "prestart": "npm run build:client",
     "start": "node server/server.js",
+    "prestart:dev": "npm run build:client",
     "start:dev": "node --env-file-if-exists=.env server/server.js",
     "pretest": "npm run build:client",
     "test": "node --test",
