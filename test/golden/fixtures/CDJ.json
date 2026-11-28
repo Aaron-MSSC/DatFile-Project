@@ -1,0 +1,61 @@
+{
+  "reportType": "CDJ",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DTIME",
+    "SPL NAME",
+    "REF NO",
+    "JE NO",
+    "CHECK NO",
+    "DETAILS",
+    "GL ACCT",
+    "GL ACCT NAME",
+    "DEBIT",
+    "CREDIT"
+  ],
+  "rows": [
+    [
+      "2024-03-15",
+      "ALPHA SUPPLY INC",
+      "DV-001",
+      "JE-010",
+      "CHK-100",
+      "Payment",
+      "5010",
+      "Purchases",
+      2500,
+      ""
+    ],
+    [
+      "2024-03-15",
+      "ALPHA SUPPLY INC",
+      "DV-001",
+      "JE-010",
+      "CHK-100",
+      "Payment",
+      "1010",
+      "Cash",
+      "",
+      2500
+    ],
+    [
+      "2024-03-20",
+      "",
+      "DV-002",
+      "",
+      "",
+      "Misc",
+      "",
+      "",
+      75.25,
+      ""
+    ]
+  ],
+  "expectedFilename": "9876543213333032024CDJ.DAT"
+}

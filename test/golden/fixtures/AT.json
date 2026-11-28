@@ -1,0 +1,61 @@
+{
+  "reportType": "AT",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DTIME",
+    "USER CODE",
+    "USERNAME",
+    "MODULE",
+    "ACTIVITY",
+    "REF NO",
+    "POST DATE",
+    "DETAILS",
+    "AMT",
+    "RETRN PERIOD"
+  ],
+  "rows": [
+    [
+      "2024-03-05 09:15:30",
+      "U01",
+      "JSMITH",
+      "Sales",
+      "Create",
+      "SI-0001",
+      "2024-03-05",
+      "Invoice created",
+      1500.5,
+      "03/2024"
+    ],
+    [
+      "2024-03-06 14:05:00",
+      "U02",
+      "MCRUZ",
+      "Purchases",
+      "Post",
+      "PO-0002",
+      "",
+      "",
+      -250,
+      "03/2024"
+    ],
+    [
+      "2024-03-07 00:10:09",
+      "U01",
+      "JSMITH",
+      "Inventory",
+      "Adjust",
+      "ADJ-0003",
+      "2024-03-07",
+      "Stock adjusted",
+      0,
+      "03/2024"
+    ]
+  ],
+  "expectedFilename": "9876543213333032024AT.DAT"
+}

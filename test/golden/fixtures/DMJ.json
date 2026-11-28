@@ -1,0 +1,65 @@
+{
+  "reportType": "DMJ",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DTIME",
+    "VND TIN",
+    "VND NAME",
+    "VND ADDR",
+    "DESC",
+    "REF NO",
+    "AMT",
+    "DISCNT",
+    "VAT AMT",
+    "WHT AMT",
+    "NET"
+  ],
+  "rows": [
+    [
+      "2024-03-10",
+      "123456789",
+      "ALPHA TRADING INC",
+      "1 SAMPLE ST",
+      "Credit memo",
+      "CM-001",
+      1120,
+      0,
+      120,
+      0,
+      1000
+    ],
+    [
+      "2024-03-11",
+      "111222333",
+      "BETA SERVICES CORP",
+      "",
+      "Return",
+      "CM-002",
+      560,
+      10,
+      60,
+      5,
+      485
+    ],
+    [
+      "2024-03-12",
+      "444555666",
+      "GAMMA CORP",
+      "2 SAMPLE AVE",
+      "",
+      "",
+      100,
+      "",
+      "",
+      "",
+      100
+    ]
+  ],
+  "expectedFilename": "9876543213333032024DMJ.DAT"
+}

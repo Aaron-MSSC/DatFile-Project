@@ -1,0 +1,73 @@
+{
+  "reportType": "PJ",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DATE",
+    "TIN",
+    "NAME",
+    "ADDR",
+    "DESC",
+    "REF NO",
+    "GRS AMT",
+    "TAX BASE",
+    "VAT EXE",
+    "VAT ZERO",
+    "DISC AMT",
+    "VAT AMT",
+    "NET AMT"
+  ],
+  "rows": [
+    [
+      "2024-03-10",
+      "123456789",
+      "ALPHA SUPPLY INC",
+      "1 SAMPLE ST",
+      "Goods",
+      "PI-001",
+      1120,
+      1000,
+      0,
+      0,
+      0,
+      120,
+      1000
+    ],
+    [
+      "2024-03-11",
+      "111222333",
+      "BETA SERVICES CORP",
+      "",
+      "Services",
+      "PI-002",
+      500,
+      0,
+      500,
+      0,
+      5,
+      0,
+      495
+    ],
+    [
+      "2024-03-12",
+      "444555666",
+      "GAMMA CORP",
+      "2 SAMPLE AVE",
+      "",
+      "",
+      300,
+      0,
+      0,
+      300,
+      "",
+      "",
+      300
+    ]
+  ],
+  "expectedFilename": "9876543213333032024PJ.DAT"
+}

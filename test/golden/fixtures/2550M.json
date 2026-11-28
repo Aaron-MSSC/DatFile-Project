@@ -1,0 +1,69 @@
+{
+  "reportType": "2550M",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "Reporting Month",
+    "Vendor TIN",
+    "Branch Code",
+    "Company Name",
+    "Last Name",
+    "First Name",
+    "Middle Name",
+    "Nature of Income",
+    "ATC",
+    "Income Payment",
+    "Tax Rate",
+    "Tax Amount"
+  ],
+  "rows": [
+    [
+      "03/2024",
+      "123456789",
+      "0001",
+      "ALPHA TRADING INC",
+      "",
+      "",
+      "",
+      "Rentals",
+      "WC100",
+      45000,
+      5,
+      2250
+    ],
+    [
+      "03/2024",
+      "111222333",
+      "0002",
+      "",
+      "DELA CRUZ",
+      "JUAN",
+      "",
+      "Services",
+      "WC160",
+      200.5,
+      2,
+      4.01
+    ],
+    [
+      "03/2024",
+      "444555666",
+      "0000",
+      "GAMMA SERVICES CORP",
+      "",
+      "",
+      "",
+      "",
+      "WC158",
+      3000,
+      1,
+      30
+    ]
+  ],
+  "expectedFilename": "98765432133330320242550M.DAT"
+}

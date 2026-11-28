@@ -1,0 +1,49 @@
+{
+  "reportType": "GL",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DTIME",
+    "DOC NO",
+    "TRANS NO",
+    "DESC",
+    "DEBIT",
+    "CREDIT",
+    "BAL"
+  ],
+  "rows": [
+    [
+      "2024-03-02",
+      "D-001",
+      "T-001",
+      "Opening",
+      1000,
+      "",
+      1000
+    ],
+    [
+      "2024-03-03",
+      "D-002",
+      "T-002",
+      "Payment",
+      "",
+      250.25,
+      749.75
+    ],
+    [
+      "2024-03-04",
+      "D-003",
+      "",
+      "Adjustment",
+      10,
+      "",
+      759.75
+    ]
+  ],
+  "expectedFilename": "9876543213333032024GL.DAT"
+}

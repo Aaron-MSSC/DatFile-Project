@@ -1,0 +1,53 @@
+{
+  "reportType": "IJ",
+  "period": "2024-03",
+  "agent": {
+    "tin": "987654321",
+    "branch": "3333",
+    "rdo": "143",
+    "name": "SAMPLE AGENT CORP"
+  },
+  "headers": [
+    "DESC",
+    "DATE",
+    "REF NO",
+    "WHSE",
+    "QTY",
+    "UOM",
+    "PRICE",
+    "TOTAL"
+  ],
+  "rows": [
+    [
+      "Widget A",
+      "2024-03-01",
+      "INV-001",
+      "MAIN",
+      10,
+      "PCS",
+      25.5,
+      255
+    ],
+    [
+      "Widget B",
+      "2024-03-02",
+      "INV-002",
+      "",
+      3.5,
+      "KG",
+      100,
+      350
+    ],
+    [
+      "Widget C",
+      "2024-03-03",
+      "INV-003",
+      "ANNEX",
+      1,
+      "",
+      0.99,
+      0.99
+    ]
+  ],
+  "expectedFilename": "9876543213333032024IJ.DAT"
+}
