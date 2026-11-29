@@ -22,7 +22,7 @@ interface Scan {
 function scanSources(): Scan {
   const clientDir = path.join(root, "client");
   const files = readdirSync(clientDir).filter((f) => f.endsWith(".ts") && f !== "dom.ts");
-  const call = /\b(requireElement|laterElement)\s*(?:<[^()]*>)?\(\s*([^\n]{0,80})/g;
+  const call = /\b(requireElement|laterElement)\s*(?:<[^()]*>)?\(\s*([^\r\n]{0,80})/g;
   const literal = /^(["'])((?:\\.|(?!\1).)*)\1/;
   const scan: Scan = { literals: [], dynamic: [] };
   for (const f of files) {
@@ -57,7 +57,7 @@ function missingSelectors(html: string, literals: Scan["literals"]): string[] {
 }
 
 test("every requireElement/laterElement selector exists in index.html", () => {
-  const html = readFileSync(process.env.SELECTOR_TEST_HTML ?? path.join(root, "index.html"), "utf8");
+  const html = readFileSync(path.join(root, "index.html"), "utf8");
   const scan = scanSources();
 
   assert.ok(scan.literals.length > 20, `expected many literal selectors, found ${scan.literals.length}`);
