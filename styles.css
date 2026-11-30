@@ -1236,6 +1236,46 @@ body.is-authenticated .app-shell {
   margin-bottom: 20px;
 }
 
+.selected-form-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: -8px 0 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+}
+
+.selected-form-bar.hidden {
+  display: none;
+}
+
+.selected-form-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.selected-form-code {
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.selected-form-name {
+  min-width: 0;
+  color: var(--ink-soft);
+}
+
+.selected-form-bar .text-button {
+  margin-left: auto;
+  padding: 0;
+}
+
 .wizard-tracker ol {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -2176,6 +2216,133 @@ button.issue-item:hover {
 
 .history-superseded {
   font-size: 11px;
+}
+
+/* ------------- Output notices (unverified layout, worksheets) ------------- */
+
+.output-notices {
+  margin: 0 0 16px;
+  padding: 10px 14px 10px 32px;
+  border: 1px solid #f3d38a;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: #7a4b00;
+  font-size: 13px;
+}
+
+.output-notices.hidden {
+  display: none;
+}
+
+.result-body .output-notices {
+  margin: 10px 0;
+}
+
+/* ------------------- Templates & batch (Phase 4) ------------------- */
+
+.template-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.template-download.hidden {
+  display: none;
+}
+
+.batch-settings-title {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.batch-settings-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.batch-span-2 {
+  grid-column: span 2;
+}
+
+.batch-settings .error-message {
+  margin: 16px 0 0;
+}
+
+.batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.file-button:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.batch-template {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.batch-template select,
+.batch-table select {
+  max-width: 220px;
+}
+
+.batch-sheet {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.batch-details {
+  min-width: 220px;
+  overflow-wrap: anywhere;
+}
+
+.batch-errors {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: #8a1c12;
+}
+
+.batch-actions {
+  white-space: nowrap;
+}
+
+.batch-actions .text-button {
+  margin-left: 8px;
+}
+
+@media (max-width: 1023px) {
+  .batch-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .batch-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-span-2 {
+    grid-column: auto;
+  }
+
+  .batch-template {
+    margin-left: 0;
+  }
 }
 
 /* ------------------------------ Print ------------------------------ */

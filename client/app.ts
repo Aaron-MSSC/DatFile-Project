@@ -1,8 +1,11 @@
 import { DatAuth } from "./auth-client.ts";
 import { laterElement, presentElement, requireElement } from "./dom.ts";
 import * as DatConverter from "../shared/converter.ts";
-import * as DatSourceAdapters from "../shared/source-adapters.ts";
 import * as DatSapWithholding from "../shared/sap-withholding.ts";
+import * as DatBatch from "../shared/batch.ts";
+import * as DatFinalTax from "../shared/final-tax.ts";
+import { downloadTemplate, hasTemplate } from "./template-download.ts";
+import { parseControlTotals, postConversion, sha256Hex } from "./conversion-api.ts";
 import * as DatUiHelpers from "../shared/ui-helpers.ts";
 import * as Autofill from "../shared/agent-autofill.ts";
 import type { PullPlanOk } from "../shared/sap-withholding.ts";
@@ -23,11 +26,9 @@ type SapPullResponse = NonNullable<Parameters<typeof DatSapWithholding.toSource>
   from: string;
   to: string;
 };
-// A schema-validated SQL-to-JSON result (parseSqlJson reported no errors).
-type SqlJsonResult = { formType: string; details: Record<string, unknown>[] };
 type SourceModeInfo = { accept: string; hint: string; drop: string; empty: string };
 
-// The worksheet, layout, SQL or SAP data currently loaded, in buildDat's input shape.
+// The worksheet, layout or SAP data currently loaded, in buildDat's input shape.
 type WorksheetSource = {
   headers: string[];
   rows: Cell[][];
@@ -93,6 +94,24 @@ const XLSX = globalThis.XLSX;
   const nextButton = requireElement<HTMLButtonElement>("#next-button");
   const backButton = requireElement<HTMLButtonElement>("#back-button");
   const wizardProgress = requireElement("#wizard-progress");
+  const selectedFormBar = requireElement("#selected-form-bar");
+  const selectedFormCode = requireElement("#selected-form-code");
+  const selectedFormName = requireElement("#selected-form-name");
+  const selectedFormChange = requireElement<HTMLButtonElement>("#selected-form-change");
+  selectedFormChange.addEventListener("click", () => showStep(1));
+  const templateDownload = requireElement("#template-download");
+  const convertButtonLabel = requireElement("#convert-button-label");
+  const resultTitle = requireElement("#result-title");
+  const downloadResultLabel = requireElement("#download-result-label");
+  const resultNotices = requireElement("#result-notices");
+  const preflightNotices = requireElement("#preflight-notices");
+  const agentSlspFields = requireElement("#agent-slsp-fields");
+  const agentTradeName = requireElement<HTMLInputElement>("#agent-trade-name");
+  const agentAddress1 = requireElement<HTMLInputElement>("#agent-address1");
+  const agentAddress2 = requireElement<HTMLInputElement>("#agent-address2");
+  const templateDownloadForm = requireElement("#template-download-form");
+  requireElement<HTMLButtonElement>("#template-download-button")
+    .addEventListener("click", () => downloadTemplate(reportType.value));
   const wizardStages = [...document.querySelectorAll<HTMLElement>("[data-wizard-stage]")];
   const wizardIndicators = [...document.querySelectorAll<HTMLElement>("[data-wizard-indicator]")];
   const errorMessage = requireElement("#error-message");
@@ -142,7 +161,6 @@ const XLSX = globalThis.XLSX;
   let outputUrl: string | null = null;
   let currentStep = 1;
   let sourceMode: string = "data-only";
-  let loadedJson: SqlJsonResult | null = null;
   let sapPull: SapPullResponse | null = null;
   let sapConnection: { configured: boolean; connectionName?: string; problems?: string[] } | null = null;
   const sapExcluded = new Set<string>();
@@ -170,12 +188,6 @@ const XLSX = globalThis.XLSX;
       drop: "Drop your BIR report workbook here",
       empty: "No workbook selected"
     },
-    "sql-json": {
-      accept: ".json,application/json",
-      hint: "Use the <strong>.json</strong> result produced by the SQL-to-JSON contract (<code>{ formType, details }</code>). No live database connection is made.",
-      drop: "Drop your SQL\u2192JSON result here",
-      empty: "No JSON file selected"
-    },
     "sap-pull": {
       accept: "",
       hint: "Pull AP or AR invoices and credit memos with withholding tax from <strong>SAP Business One</strong> through the BIR API Integration service. The pull only starts when you select it.",
@@ -188,7 +200,7 @@ const XLSX = globalThis.XLSX;
     // Invariant: an <input type="file"> always has a FileList.
     const [file] = fileInput.files!;
     if (file) {
-      loadSourceFile(file);
+      loadWorkbook(file);
     }
   });
 
@@ -210,7 +222,7 @@ const XLSX = globalThis.XLSX;
     // Invariant: drop events always carry a DataTransfer.
     const [file] = event.dataTransfer!.files;
     if (file) {
-      loadSourceFile(file);
+      loadWorkbook(file);
     }
   });
 
@@ -312,6 +324,7 @@ const XLSX = globalThis.XLSX;
       });
       clearResult();
       updateSapPullButton();
+      updateTemplateLink();
       if (selectedFile) {
         renderWorksheet();
       } else {
@@ -387,7 +400,6 @@ const XLSX = globalThis.XLSX;
 
   function resetLoadedFile() {
     workbook = null;
-    loadedJson = null;
     sapPull = null;
     sapExcluded.clear();
     sapDocuments().classList.add("hidden");
@@ -426,6 +438,64 @@ const XLSX = globalThis.XLSX;
       resetLoadedFile();
       updateReadyState();
     }
+    updateTemplateLink();
+  }
+
+  // 0619-F and 2306 produce Excel worksheets; every other form produces a DAT file.
+  function isWorksheetOutput() {
+    return DatFinalTax.isWorksheetForm(reportType.value);
+  }
+
+  function outputRecords() {
+    return isWorksheetOutput() ? "worksheet payee records" : "DAT detail records";
+  }
+
+  function outputNoun() {
+    return isWorksheetOutput() ? "Excel worksheet" : "DAT file";
+  }
+
+  function updateOutputLabels() {
+    const excel = isWorksheetOutput();
+    convertButtonLabel.textContent = excel ? "Generate Excel worksheet" : "Generate DAT file";
+    resultTitle.textContent = excel ? "Excel worksheet is ready" : "DAT file is ready";
+    downloadResultLabel.textContent = excel ? "Download Excel worksheet" : "Download DAT file";
+    // Only the SLSP header carries a trade name and address.
+    agentSlspFields.classList.toggle("hidden", !Object.hasOwn(DatConverter.SLSP_REPORTS, reportType.value));
+  }
+
+  function buildOutput(current: WorksheetSource, withFile: boolean): DatFinalTax.WorksheetResult {
+    const input = {
+      headers: current.headers,
+      rows: current.rows,
+      rowNumbers: current.rowNumbers,
+      reportType: reportType.value,
+      period: periodInput.value,
+      agent: {
+        ...currentAgent(),
+        tradeName: agentTradeName.value,
+        address1: agentAddress1.value,
+        address2: agentAddress2.value
+      }
+    };
+    return isWorksheetOutput()
+      ? DatFinalTax.buildWorksheet(withFile ? XLSX : null, input)
+      : DatConverter.buildDat(input);
+  }
+
+  function renderNotices(list: HTMLElement, notices: string[] | undefined) {
+    list.replaceChildren(...(notices || []).map((notice) => {
+      const item = document.createElement("li");
+      item.textContent = notice;
+      return item;
+    }));
+    list.classList.toggle("hidden", !list.childElementCount);
+  }
+
+  // Offered in step 1 as soon as a form with a template is selected.
+  function updateTemplateLink() {
+    const show = hasTemplate(reportType.value);
+    templateDownload.classList.toggle("hidden", !show);
+    if (show) templateDownloadForm.textContent = `Download ${reportType.value} Excel template`;
   }
 
   function handleFormChange() {
@@ -440,11 +510,9 @@ const XLSX = globalThis.XLSX;
       return;
     }
     if (currentStep === 2 && (!selectedFile || !source || !source.headers.length)) {
-      showError(sourceMode === "sql-json"
-        ? "Choose a valid SQL\u2192JSON result file before continuing."
-        : sourceMode === "sap-pull"
-          ? "Pull the SAP Business One documents for the report period before continuing."
-          : "Choose a valid .xlsx workbook with a recognisable header row before continuing.");
+      showError(sourceMode === "sap-pull"
+        ? "Pull the SAP Business One documents for the report period before continuing."
+        : "Choose a valid .xlsx workbook with a recognisable header row before continuing.");
       return;
     }
     if (currentStep === 3 && !periodInput.value) {
@@ -491,6 +559,15 @@ const XLSX = globalThis.XLSX;
           : true;
       stage.classList.toggle("hidden", !(stageNumber === currentStep && ready));
     });
+    // From step 2 on, keep the chosen form visible above the stage.
+    const chosen = reportTypeChoices.find((choice) => choice.checked)?.closest(".report-option");
+    selectedFormCode.textContent = chosen?.querySelector(".report-code")?.textContent ?? reportType.value;
+    selectedFormName.textContent = chosen?.querySelector("strong")?.textContent ?? "";
+    selectedFormBar.classList.toggle("hidden", currentStep === 1 || !reportType.value);
+    // Like Back, Change is not offered once the DAT file has been generated.
+    selectedFormChange.classList.toggle("hidden", currentStep === EXPORT_STEP);
+    updateTemplateLink();
+    updateOutputLabels();
     wizardCompactLabel.textContent = `Step ${currentStep} of ${wizardStages.length} · ${STEP_LABELS[currentStep - 1]}`;
     wizardCompactFill.style.width = `${(currentStep / wizardStages.length) * 100}%`;
     wizardIndicators.forEach((indicator) => {
@@ -511,46 +588,6 @@ const XLSX = globalThis.XLSX;
     convertButton.classList.toggle("hidden", currentStep !== PREFLIGHT_STEP);
     if (currentStep === 3) loadSavedEntities(false);
     updateReadyState();
-  }
-
-  function loadSourceFile(file: File) {
-    if (sourceMode === "sql-json") {
-      loadJsonFile(file);
-    } else {
-      loadWorkbook(file);
-    }
-  }
-
-  async function loadJsonFile(file: File) {
-    clearResult();
-    resetLoadedFile();
-    convertButton.disabled = true;
-    updateReadyState();
-    fileStatus().textContent = file.name;
-
-    if (!file.name.toLowerCase().endsWith(".json")) {
-      fileStatus().textContent = "Unsupported file type";
-      showError("Choose the .json result file produced by the SQL-to-JSON contract.");
-      return;
-    }
-
-    try {
-      const parsed = await DatSourceAdapters.parseSqlJson(await file.text());
-      if (parsed.errors.length) {
-        fileStatus().textContent = "JSON does not match the SQL-to-JSON contract";
-        showError(parsed.errors.join("\n"));
-        return;
-      }
-      // Cast: with no errors, parseSqlJson returns a schema-validated { formType, details } object.
-      loadedJson = parsed.json as SqlJsonResult;
-      selectedFile = file;
-      fileStatus().textContent = `${file.name} \u00b7 ${parsed.formType} \u00b7 ${(parsed.json as SqlJsonResult).details.length} detail record(s)`;
-      renderWorksheet();
-      updateReadyState();
-    } catch (error) {
-      fileStatus().textContent = "Could not read JSON file";
-      showError(`Unable to read this JSON file: ${(error as Error).message}`);
-    }
   }
 
   async function loadWorkbook(file: File) {
@@ -619,22 +656,6 @@ const XLSX = globalThis.XLSX;
       };
     }
 
-    if (sourceMode === "sql-json") {
-      if (!loadedJson) return null;
-      const adapted = DatSourceAdapters.toSource(loadedJson, reportType.value);
-      return {
-        headers: adapted.headers,
-        // Cast: schema-validated SQL detail fields hold JSON scalars (string, number, null).
-        rows: adapted.rows as Cell[][],
-        rowNumbers: adapted.rowNumbers,
-        sheetName: `${loadedJson.formType} JSON`,
-        metadata: adapted.metadata,
-        blockingErrors: adapted.errors,
-        warnings: adapted.warnings,
-        notes: adapted.notes
-      };
-    }
-
     if (!workbook) {
       return null;
     }
@@ -677,22 +698,8 @@ const XLSX = globalThis.XLSX;
         reconciliation: layout.reconciliation
       };
     }
-    const headerIndex = matrix.findIndex((values) =>
-      Array.isArray(values) && values.some((value) => String(value ?? "").trim() !== "")
-    );
-    if (headerIndex < 0) {
-      return { headers: [], rows: [], rowNumbers: [], sheetName };
-    }
-
-    // Invariant: headerIndex >= 0 was checked above, so the header row exists.
-    const headers = matrix[headerIndex]!.map((value) => String(value ?? "").trim());
-    const dataRows = matrix.slice(headerIndex + 1);
-    return {
-      headers,
-      rows: dataRows,
-      rowNumbers: dataRows.map((_, index) => headerIndex + index + 2),
-      sheetName
-    };
+    // Excel data-only layout, read the same way as a batch worksheet.
+    return { ...DatBatch.dataOnlySource(matrix), sheetName };
   }
 
   function renderWorksheet() {
@@ -811,14 +818,7 @@ const XLSX = globalThis.XLSX;
       }
     }
 
-    const result = DatConverter.buildDat({
-      headers: source.headers,
-      rows: source.rows,
-      rowNumbers: source.rowNumbers,
-      reportType: reportType.value,
-      period: periodInput.value,
-      agent: currentAgent()
-    });
+    const result = buildOutput(source, true);
 
     if (result.errors.length) {
       showError(result.errors.join("\n"));
@@ -843,12 +843,21 @@ const XLSX = globalThis.XLSX;
     // released. If it cannot be saved, the DAT file is not offered.
     converting = true;
     convertButton.disabled = true;
+    // The form and step must not change while the record is being saved:
+    // attemptBase and the export record read the current form.
+    selectedFormChange.disabled = true;
+    backButton.disabled = true;
     let saved;
     let blob;
     try {
-      blob = new Blob([result.text], { type: "text/plain;charset=us-ascii" });
+      blob = result.bytes
+        ? new Blob([result.bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
+        : new Blob([result.text], { type: "text/plain;charset=us-ascii" });
       const datSha256 = await sha256Hex(await blob.arrayBuffer());
-      const facts = DatUiHelpers.datFileFacts(result.text);
+      // An Excel worksheet has no text lines; its record count is the payee rows.
+      const facts = result.bytes
+        ? { recordCount: result.detailCount ?? 0, lineEndings: "NONE" }
+        : DatUiHelpers.datFileFacts(result.text);
       const sourceRows = DatUiHelpers.countNonBlankRows(source.rows);
       saved = await postConversion({
         ...attemptBase("SUCCESS", null, {
@@ -866,10 +875,12 @@ const XLSX = globalThis.XLSX;
         source: await sourceFingerprint()
       });
     } catch (error) {
-      showError(`The DAT file was not released: ${(error as Error).message}`);
+      showError(`The ${outputNoun()} was not released: ${(error as Error).message}`);
       return;
     } finally {
       converting = false;
+      selectedFormChange.disabled = false;
+      backButton.disabled = false;
       updateReadyState();
     }
 
@@ -883,6 +894,7 @@ const XLSX = globalThis.XLSX;
     // Invariant: an error-free buildDat result always carries a summary.
     resultSummary().textContent = result.summary!;
     resultFilename().textContent = result.filename;
+    renderNotices(resultNotices, result.notices);
     resultCard().classList.remove("hidden");
     lastExport = buildExportRecord(result, blob.size, saved);
     renderExportFacts(lastExport);
@@ -896,14 +908,6 @@ const XLSX = globalThis.XLSX;
   // the agent TIN and branch are sent so the server can derive a keyed
   // supersession link, and are not stored.
   // ---------------------------------------------------------------------
-
-  async function sha256Hex(buffer: BufferSource) {
-    if (!window.crypto || !window.crypto.subtle) {
-      throw new Error("This browser cannot compute SHA-256 fingerprints. Use a current browser over HTTPS or localhost.");
-    }
-    const digest = await window.crypto.subtle.digest("SHA-256", buffer);
-    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  }
 
   async function sourceFingerprint() {
     // Invariant: only convertWorkbook calls this, after checking that source and selectedFile are set.
@@ -922,7 +926,7 @@ const XLSX = globalThis.XLSX;
     const bytes = await (selectedFile as File).arrayBuffer();
     return {
       sha256: await sha256Hex(bytes),
-      worksheetName: sourceMode === "sql-json" ? null : source!.sheetName
+      worksheetName: source!.sheetName
     };
   }
 
@@ -939,23 +943,6 @@ const XLSX = globalThis.XLSX;
     };
   }
 
-  async function postConversion(payload: Record<string, unknown>): Promise<PresentedRecord> {
-    let response;
-    try {
-      response = await fetch("/api/conversions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload)
-      });
-    } catch {
-      throw new Error("the conversion history could not be reached. Check your connection and try again.");
-    }
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(body.error || `the conversion history refused the record (HTTP ${response.status}).`);
-    }
-    return body.record;
-  }
 
   // Failed and blocked attempts are recorded too. Nothing is downloaded, so a
   // failed save is reported next to the conversion error instead.
@@ -1311,21 +1298,14 @@ const XLSX = globalThis.XLSX;
       return;
     }
 
-    const result = DatConverter.buildDat({
-      headers: source.headers,
-      rows: source.rows,
-      rowNumbers: source.rowNumbers,
-      reportType: reportType.value,
-      period: periodInput.value,
-      agent: currentAgent()
-    });
+    const result = buildOutput(source, false);
 
     const errors = [...(source.blockingErrors || [])];
-    // A SAP or JSON source that already explains why it has no rows (for
+    // A SAP source that already explains why it has no rows (for
     // example "SAP returned no documents") makes the converter's generic
     // worksheet message redundant and misleading.
     const sourceExplainsNoRows = source.rows.length === 0 && errors.length > 0 &&
-      (sourceMode === "sap-pull" || sourceMode === "sql-json");
+      sourceMode === "sap-pull";
     for (const error of result.errors) {
       if (sourceExplainsNoRows && error === NO_DETAIL_ROWS_ERROR) continue;
       if (!errors.includes(error)) errors.push(error);
@@ -1348,6 +1328,7 @@ const XLSX = globalThis.XLSX;
     const errorRowSet = new Set(parsed.rows.keys());
     const rowsWithErrors = entries.filter((entry) => errorRowSet.has(entry.rowNumber)).length;
     preflight = { result, parsed, errorCount: parsed.total, entries, errorRowSet, rowsWithErrors };
+    renderNotices(preflightNotices, result.notices);
     renderPreflight();
   }
 
@@ -1510,7 +1491,7 @@ const XLSX = globalThis.XLSX;
     if (count === 0) {
       const item = document.createElement("li");
       item.className = "issues-empty";
-      item.textContent = "No issues found. The DAT file is ready to generate.";
+      item.textContent = `No issues found. The ${outputNoun()} is ready to generate.`;
       issuesList.append(item);
       return;
     }
@@ -1606,8 +1587,8 @@ const XLSX = globalThis.XLSX;
     const sourceRows = DatUiHelpers.countNonBlankRows(source!.rows);
     const parts = [
       sourceRows === result.detailCount
-        ? `Source records (${sourceRows}) match DAT detail records (${result.detailCount}).`
-        : `Source records (${sourceRows}) differ from DAT detail records (${result.detailCount}); review before filing.`
+        ? `Source records (${sourceRows}) match ${outputRecords()} (${result.detailCount}).`
+        : `Source records (${sourceRows}) differ from ${outputRecords()} (${result.detailCount}); review before filing.`
     ];
     if (source!.reconciliation && source!.reconciliation.matches) {
       parts.push(`Grand Total reconciled: income ${source!.reconciliation.reportIncome}, tax withheld ${source!.reconciliation.reportWithheld}.`);
@@ -1648,10 +1629,10 @@ const XLSX = globalThis.XLSX;
     const facts: Array<[string, string]> = [
       ["Report", `${record.reportType} · ${record.reportTitle}`],
       ["Return period", record.period],
-      ["DAT detail records", String(record.detailCount)],
+      [isWorksheetOutput() ? "Payee records" : "DAT detail records", String(record.detailCount)],
       ["Source records", String(record.sourceRows)],
       ["File size", `${record.bytes.toLocaleString()} bytes`],
-      ["Line endings", "CRLF"],
+      ["Line endings", isWorksheetOutput() ? "Not applicable (Excel)" : "CRLF"],
       ["Doc Control No.", record.docControlNo || "-"],
       ["SHA-256", record.datSha256 || "-"],
       ["Source", record.sourceName]
@@ -1673,7 +1654,7 @@ const XLSX = globalThis.XLSX;
 
   function summaryBaseName() {
     // Invariant: its callers return early when lastExport is null.
-    return `${lastExport!.filename.replace(/\.DAT$/i, "")}-reconciliation`;
+    return `${lastExport!.filename.replace(/\.(DAT|xlsx)$/i, "")}-reconciliation`;
   }
 
   function downloadSummaryCsv() {
@@ -1702,7 +1683,7 @@ const XLSX = globalThis.XLSX;
     if (!lastExport) return;
     reconciliationPrint().replaceChildren();
     const title = document.createElement("h1");
-    title.textContent = "DAT Reconciliation Summary";
+    title.textContent = isWorksheetOutput() ? "Worksheet Reconciliation Summary" : "DAT Reconciliation Summary";
     const subtitle = document.createElement("p");
     subtitle.textContent = `${lastExport.filename} · generated ${new Date(lastExport.generatedAt).toLocaleString()}`;
     const table = document.createElement("table");
@@ -1727,17 +1708,3 @@ const XLSX = globalThis.XLSX;
     window.print();
   }
 
-  function parseControlTotals(summary: string | undefined) {
-    if (!summary) return null;
-    const totals: Record<string, number> = {};
-    const matches = summary.matchAll(/Total\s+([A-Za-z\s]+?)\s+([\d,]+\.\d{2})/g);
-    for (const m of matches) {
-      // Invariant: both capture groups are required by the pattern, so they are set on every match.
-      const key = m[1]!.trim().toLowerCase().replace(/\s+/g, "_");
-      const val = parseFloat(m[2]!.replace(/,/g, ""));
-      if (!Number.isNaN(val)) {
-        totals[key] = val;
-      }
-    }
-    return Object.keys(totals).length ? totals : null;
-  }

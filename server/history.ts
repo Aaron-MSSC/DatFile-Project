@@ -13,7 +13,7 @@ import path from "node:path";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 const REPORT_TYPES = new Set([
-  "1600VT", "1601EQ", "2550M", "2550Q",
+  "1600VT", "1601EQ", "1601FQ", "0619F", "2306", "2550M", "2550Q", "SLS", "SLP",
   "AT", "CRB", "DJ", "CMJ", "DMJ", "GJ", "GL", "IJ", "PJ", "SJ"
 ]);
 const SOURCE_MODES = new Set(["data-only", "bir-report", "sql-json", "sap-pull"]);

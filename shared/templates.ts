@@ -7,11 +7,14 @@
 // column formats, so those are added by editing the generated sheet XML.
 import {
   CANONICAL_HEADERS,
+  QUARTERLY_ALPHALIST,
+  SLSP_REPORTS,
   LEDGER_COLUMNS,
   REPORTS,
   VALID_ATC_CODES,
   getRequiredColumns
 } from "./converter.ts";
+import { WORKSHEET_FORMS } from "./final-tax.ts";
 
 type Xlsx = typeof import("xlsx");
 
@@ -29,12 +32,16 @@ export type TemplateColumn = {
 
 /** Forms the converter supports and the wizard offers (CDJ/GJB/GLB are aliases of DJ/GJ/GL). */
 export const TEMPLATE_REPORT_TYPES = [
-  "1600VT", "1601EQ", "2550M", "2550Q",
+  "1600VT", "1601EQ", "1601FQ", "0619F", "2306", "2550M", "2550Q",
+  "SLS", "SLP",
   "AT", "CRB", "DJ", "CMJ", "DMJ", "GJ", "GL", "IJ", "PJ", "SJ"
 ];
 
 /** Sheets a template adds besides Data. They are never converted. */
 export const GUIDE_SHEETS = ["Example", "Instructions", "Lists"] as const;
+
+/** First words of the Instructions sheet title; the batch screen reads the form code after it. */
+export const TEMPLATE_TITLE_PREFIX = "BIR DAT converter template · ";
 
 /** Data rows that carry the column formats and data validation. */
 const TEMPLATE_ROWS = 5000;
@@ -123,8 +130,32 @@ const ALPHALIST_KINDS: Record<string, [ColumnKind, number?]> = {
 };
 
 function isAlphalist(reportType: string): boolean {
-  return Object.hasOwn(REPORTS, reportType);
+  return Object.hasOwn(REPORTS, reportType) || Object.hasOwn(WORKSHEET_FORMS, reportType);
 }
+
+// SLSP headings and order follow the "Sample Excel File" of the Sales and
+// Purchase Transaction layouts in Documentation/Documentation.pdf.
+const SLSP_TEMPLATE: Record<string, [field: string, heading: string][]> = {
+  SLS: [["tin", "client_TIN"], ["registeredName", "companyName"], ["lastName", "lastName"], ["firstName", "firstName"], ["middleName", "middleName"],
+    ["address1", "address1"], ["address2", "address2"], ["exempt", "exempt"], ["zeroRated", "zeroRated"], ["taxBase", "taxableNetofVat"],
+    ["vatRate", "vatRate"], ["outputVat", "outputVat"], ["totalSales", "totalSales"], ["grossTaxable", "grossTaxable"]],
+  SLP: [["tin", "Vendor_TIN"], ["registeredName", "companyName"], ["lastName", "lastName"], ["firstName", "firstName"], ["middleName", "middleName"],
+    ["address1", "address1"], ["address2", "address2"], ["exempt", "exempt"], ["zeroRated", "zeroRated"], ["services", "services"],
+    ["capitalGoods", "capitalGoods"], ["otherGoods", "otherThancapitalGoods"], ["taxBase", "taxableNetofVat"], ["vatRate", "vatRate"],
+    ["inputVat", "inputVat"], ["totalPurchases", "totalPurchases"]]
+};
+
+function slspKind(field: string): [ColumnKind, number?] {
+  if (field === "tin") return ["tin"];
+  if (field === "registeredName") return ["text", 50];
+  if (field === "lastName" || field === "firstName" || field === "middleName") return ["text", 30];
+  if (field === "address1" || field === "address2") return ["text"];
+  if (field === "vatRate") return ["rate"];
+  return ["signedAmount"];
+}
+
+/** Final withholding tax forms; their examples use final-tax ATCs from the validator reference. */
+const FINAL_TAX_FORMS = new Set(["1601FQ", "0619F", "2306"]);
 
 function assertSupported(reportType: string): void {
   if (!TEMPLATE_REPORT_TYPES.includes(reportType)) {
@@ -147,7 +178,15 @@ export function templateColumns(reportType: string): TemplateColumn[] {
     return columns;
   }
 
-  // Non-null: every non-alphalist template type is a LEDGER_COLUMNS key.
+  const slsp = SLSP_TEMPLATE[reportType];
+  if (slsp) {
+    return slsp.map(([field, heading]) => {
+      const [kind, maxLength] = slspKind(field);
+      return { field, heading, required: required.has(field), kind, ...(maxLength ? { maxLength } : {}) };
+    });
+  }
+
+  // Non-null: every other template type is a LEDGER_COLUMNS key.
   const fields = Object.keys(LEDGER_COLUMNS[reportType]!);
   return fields.map((field) => {
     const isName = field === "name";
@@ -187,6 +226,31 @@ const ALPHALIST_EXAMPLES: Record<string, [unknown, unknown]> = {
   rate: [1, 5],
   withheld: [100, 1000],
   reportingMonth: ["", ""]
+};
+
+// Final-tax ATCs (marked for form 2306 in regatc.dbf) and matching amounts.
+const FINAL_TAX_EXAMPLES: Record<string, [unknown, unknown]> = {
+  atc: ["WC310", "WI250"],
+  nature: ["Sample final tax income", "Sample final tax income"],
+  income: [10000, 20000],
+  rate: [20, 10],
+  withheld: [2000, 2000]
+};
+
+// Fictitious values in the shape of the documentation's sample rows; totals add up.
+const SLSP_EXAMPLES: Record<string, Record<string, [unknown, unknown]>> = {
+  SLS: {
+    tin: ["123456789", "987654321"], registeredName: ["SAMPLE CUSTOMER CORPORATION", ""], lastName: ["", "DELA CRUZ"],
+    firstName: ["", "JUAN"], middleName: ["", "SANTOS"], address1: ["123 Sample Street Barangay One", ""], address2: ["Makati City Metro Manila 1200", ""],
+    exempt: [0, 25100], zeroRated: [0, 200], taxBase: [100000, 50000], vatRate: [12, 12], outputVat: [12000, 6000],
+    totalSales: [100000, 75300], grossTaxable: [112000, 56000]
+  },
+  SLP: {
+    tin: ["123456789", "987654321"], registeredName: ["SAMPLE SUPPLIER CORPORATION", ""], lastName: ["", "DELA CRUZ"],
+    firstName: ["", "JUAN"], middleName: ["", "SANTOS"], address1: ["456 Example Avenue Barangay Two", ""], address2: ["Pasig City Metro Manila 1600", ""],
+    exempt: [0, 0], zeroRated: [0, 2000], services: [50000, 8928.57], capitalGoods: [-20000, 0], otherGoods: [5000, 0],
+    taxBase: [35000, 8928.57], vatRate: [12, 12], inputVat: [4200, 1071.43], totalPurchases: [35000, 10928.57]
+  }
 };
 
 const LEDGER_EXAMPLES: Record<string, [unknown, unknown]> = {
@@ -233,14 +297,15 @@ const LEDGER_EXAMPLES: Record<string, [unknown, unknown]> = {
 
 /** The two fictitious rows shown on the Example sheet, in column order. */
 export function exampleRows(reportType: string): unknown[][] {
-  const source = isAlphalist(reportType) ? ALPHALIST_EXAMPLES : LEDGER_EXAMPLES;
+  const source = SLSP_EXAMPLES[reportType] ?? (FINAL_TAX_FORMS.has(reportType)
+    ? { ...ALPHALIST_EXAMPLES, ...FINAL_TAX_EXAMPLES }
+    : isAlphalist(reportType) ? ALPHALIST_EXAMPLES : LEDGER_EXAMPLES);
   const columns = templateColumns(reportType);
   return [0, 1].map((row) => columns.map((column) => source[column.field]?.[row] ?? ""));
 }
 
 // ----------------------------- Instructions -----------------------------
 
-const QUARTERLY = new Set(["1601EQ", "2550Q"]);
 
 function formatRule(reportType: string, column: TemplateColumn): string {
   switch (column.kind) {
@@ -252,7 +317,7 @@ function formatRule(reportType: string, column: TemplateColumn): string {
     case "signedAmount": return "Number, up to 2 decimal places. Negative values are allowed.";
     case "date": return "Date. Excel date, MM/DD/YYYY, DD/MM/YYYY or YYYY-MM-DD.";
     case "datetime": return "Date and time, for example 03/15/2026 2:30 PM, or an Excel date-time.";
-    case "period": return QUARTERLY.has(reportType)
+    case "period": return QUARTERLY_ALPHALIST.has(reportType)
       ? "Optional. MM/YYYY. Must fall in the quarter of the return period you select in the converter."
       : "Optional. MM/YYYY. Must match the return period you select in the converter.";
     case "text": return column.maxLength
@@ -262,13 +327,15 @@ function formatRule(reportType: string, column: TemplateColumn): string {
 }
 
 function reportTitle(reportType: string): string {
+  if (Object.hasOwn(WORKSHEET_FORMS, reportType)) return `${reportType} · ${WORKSHEET_FORMS[reportType]!.title}`;
   if (isAlphalist(reportType)) return `${reportType} · ${REPORTS[reportType]!.title}`;
+  if (Object.hasOwn(SLSP_REPORTS, reportType)) return `${reportType} · ${SLSP_REPORTS[reportType]!.title}`;
   return `${reportType} · Books of Accounts`;
 }
 
 function instructionRows(reportType: string): unknown[][] {
   const rows: unknown[][] = [
-    [`BIR DAT converter template · ${reportTitle(reportType)}`],
+    [`${TEMPLATE_TITLE_PREFIX}${reportTitle(reportType)}`],
     [],
     ["How to use this template"],
     ["1. Enter your records on the Data sheet, one record per row, starting on row 2. Do not change or reorder the headings."],
@@ -277,6 +344,12 @@ function instructionRows(reportType: string): unknown[][] {
     ["4. In the converter, choose this form, the source mode \"Excel · Data only\" and the Data worksheet, or add the workbook to a batch."],
     ["5. Withholding agent details and the return period are entered in the converter, not in this workbook."]
   ];
+  if (SLSP_TEMPLATE[reportType]) {
+    rows.push(["6. Corporate customers or suppliers: fill companyName. Individuals: fill lastName, firstName and middleName."]);
+    rows.push(["7. totalSales, grossTaxable, taxableNetofVat and totalPurchases are optional checks. When filled, each must equal the sum of its parts or the row is rejected."]);
+    rows.push(["8. All rows must use one VAT rate; it is written once in the DAT header. Amounts may be negative for adjustments."]);
+    rows.push(["9. The trade name and the two address lines of your company are entered in the converter with the agent details."]);
+  }
   if (isAlphalist(reportType)) {
     rows.push(["6. Corporate payees: fill Company Name. Individual payees: fill Last Name, First Name and Middle Name."]);
   }

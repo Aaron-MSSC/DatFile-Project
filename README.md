@@ -25,7 +25,7 @@ Create an account with your name, email address, and a password of at least 12 c
 
 The included server binds to localhost. If you expose it beyond your machine, use HTTPS and a production-ready persistent session store.
 
-The app reads `.xlsx` workbooks and SQL→JSON result files in the browser. File contents are not uploaded or sent to a server.
+The app reads `.xlsx` workbooks in the browser. File contents are not uploaded or sent to a server.
 
 ## Conversion workflow
 
@@ -62,13 +62,12 @@ Pure logic lives in `shared/agent-autofill.ts`, the store in `server/entities.ts
 
 ## Source modes
 
-Step 2 of the wizard lets the operator choose how the source data is supplied. All four modes produce the same canonical rows and go through the same validation and DAT generation (`buildDat`).
+Step 2 of the wizard lets the operator choose how the source data is supplied. All three modes produce the same canonical rows and go through the same validation and DAT generation (`buildDat`).
 
 | Mode | File | Reports | Notes |
 | --- | --- | --- | --- |
 | **Excel · Data only** (default) | `.xlsx` | All | One header row, then data rows. Columns are matched by heading name and aliases. |
 | **Excel · BIR report layout** | `.xlsx` | MAP (1600VT), QAP (1601EQ), SAWT (2550M/2550Q) | Formatted alphalist with title rows, numbered column headings, Grand Total and footer. |
-| **Data pull · SQL→JSON** | `.json` | Only where an approved mapping profile exists | The `{ formType, details }` result from `Documentation/SQL_to_JSON`. No live database connection is made. |
 | **Data pull · SAP Business One** | none (server pull) | 1601EQ, 2550M, 2550Q, once the SAP mapping profile is approved | Operator-initiated pull through the BIR API Integration service (`SAPB1-EIS-API`). |
 
 ### Excel workbook requirements (data-only mode)
@@ -89,11 +88,52 @@ Upload an `.xlsx` workbook in data-only form: use one header row followed by the
   - a row has neither a corporation nor an individual name;
   - detail values sit in columns that have no heading, which means the headings do not line up with the data.
 
-### SQL→JSON data pull mode
+### SLSP — Summary List of Sales and Purchases (SLS, SLP)
 
-`shared/source-adapters.ts` (`DatSourceAdapters`) validates the uploaded JSON against the matching schema (0619F, 1601FQ, 2306, 2550M or 2550Q) and maps `details[]` to canonical fields through a mapping profile. `docmonth`/`docyear` are checked against the selected period by the existing reporting-month validation. Branch codes are taken only from a TIN written with a branch suffix. Missing branch codes and individual payee names are reported as errors, never defaulted.
+From the Sales and Purchase Transaction layouts in `Documentation/Documentation.pdf`. The data sheet uses the documentation's sample Excel headings:
 
-**All shipped mapping profiles are `pending-approval`.** The JSON can be loaded and previewed, but conversion is refused until an approved mapping document confirms the profile (see `MAPPING_PROFILES` in `shared/source-adapters.ts`). The current candidates are 1601FQ → 1601EQ and 0619F → 1601EQ, based on the README withholding mapping table in `Documentation/SQL_to_JSON`. No profile exists for 2306, 2550M or 2550Q.
+- **SLS:** `client_TIN`, `companyName`, `lastName`, `firstName`, `middleName`, `address1`, `address2`, `exempt`, `zeroRated`, `taxableNetofVat`, `vatRate`, `outputVat`, optional `totalSales` and `grossTaxable`.
+- **SLP:** `Vendor_TIN`, the same name and address columns, `exempt`, `zeroRated`, `services`, `capitalGoods`, `otherThancapitalGoods`, optional `taxableNetofVat`, `vatRate`, `inputVat`, optional `totalPurchases`.
+
+Output is a header and one detail line per row, with no control record, named `<TIN>S<MMYYYY>.DAT` or `<TIN>P<MMYYYY>.DAT`. Text fields are double-quoted, and the return date is the last day of the month (`01/31/2024`). The header holds the column totals, your trade name and address (step 3), and the single VAT rate. Optional total columns must equal the sum of their parts. See `docs/superpowers/specs/2026-11-29-slsp-design.md` for the assumptions still to confirm in BIR RELIEF.
+
+### Final withholding tax (1601-FQ, 0619-F, 2306)
+
+The Final Withholding Tax forms use the same columns as the other alphalists (Vendor TIN, Branch Code, names, ATC, Nature of Income, Income Payment, Tax Rate, Tax Amount, optional Reporting Month).
+
+| Form | Output | Notes |
+| --- | --- | --- |
+| **1601FQ** | DAT file `<TIN><Branch><MMYYYY>1601FQ.DAT` | **The layout is not yet verified.** It is the 1601-EQ QAP layout with the 1601-FQ codes (`HQAP,H1601FQ`, `D1,1601FQ`, `C1,1601FQ`); BIR's documentation gives only the filename. Every file shows a notice. Validate in the BIR Alphalist Data Entry and Validation module before filing. |
+| **0619F** | Excel remittance worksheet `…0619F-remittance.xlsx` | Tax base and tax withheld per ATC and rate for the month, and the payee list, to enter in eBIRForms/eFPS. Not a DAT file; BIR has no DAT format for 0619-F. |
+| **2306** | Excel certificate data `…2306-certificates.xlsx` | One row per payee, ATC and rate for the calendar quarter, with monthly income when every row has a Reporting Month. Addresses are not included. |
+
+Worksheets go through the same pre-flight checks and are saved in the conversion history before download (`shared/final-tax.ts`). Batch conversion covers 1601FQ only.
+
+### Excel templates
+
+Once you select a form in step 1, a **Download … Excel template** button appears under the form cards (1600VT, 1601EQ, 1601FQ, 0619F, 2306, 2550M, 2550Q, SLS, SLP, AT, CRB, DJ, CMJ, DMJ, GJ, GL, IJ, PJ, SJ). Upload the filled template in step 2 as **Excel · Data only**. The Batch Conversion screen offers the same download. Each template (`shared/templates.ts`) is built from the converter's own column definitions and contains:
+
+- **Data**: the header row only. Required headings end with `*`. TIN and branch columns use the Text format, and Excel data validation checks TIN length, branch length, ATC (dropdown), tax rate and amounts.
+- **Example**: two rows of fictitious values in the expected format. It is never converted.
+- **Instructions**: how to fill the template, plus each column's rules.
+- **Lists** (hidden): the ATC codes from the BIR validator reference (`regatc.dbf`), used by the dropdown.
+
+There is no template for 2307, because no approved field mapping exists for it yet.
+
+## Batch conversion
+
+**Batch Conversion** in the sidebar converts several worksheets for **one return period and one withholding agent**. It is hidden for Auditors.
+
+1. Enter the return period and the agent's TIN, branch, RDO and registered name once.
+2. Add one or more `.xlsx` workbooks. Each worksheet becomes a row. Template guide sheets (`Example`, `Instructions`, `Lists`) are listed as *Skipped*. Unreadable or non-`.xlsx` files are listed with an error.
+3. Each row has its own form. It defaults to the form named on a converter template, else a sheet named like a form code (for example `SJ`), else the default form you choose.
+4. Each row is validated with `buildDat` (`shared/batch.ts`):
+   - **Ready** rows show the DAT filename and control totals.
+   - **Errors** rows list the problems.
+   - These are always errors: ambiguous column headings (confirm the mapping in the single-file Converter), a record-count mismatch between source rows and DAT detail records, and two rows that would produce the same DAT file.
+5. **Convert** a row, or **Convert all ready**. Each DAT file is downloaded only after its conversion-history record is saved (source mode `data-only`, workbook SHA-256, worksheet name). **Convert all ready** records each row that has errors once, as a `FAILED` attempt.
+
+Batch mode reads Excel data-only sheets only. Use the wizard for BIR report-layout workbooks and SAP pulls.
 
 The audit trail records the source mode (`details: "sourceMode=..."`) with no taxpayer data.
 

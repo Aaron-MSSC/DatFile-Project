@@ -133,6 +133,9 @@
             <button id="nav-btn-converter" class="nav-item is-active" type="button" data-nav-target="converter-view">
               <svg class="icon" aria-hidden="true"><use href="#i-convert"/></svg><span class="nav-label">Converter</span>
             </button>
+            <button id="nav-btn-batch" class="nav-item" type="button" data-nav-target="batch-view">
+              <svg class="icon" aria-hidden="true"><use href="#i-rows"/></svg><span class="nav-label">Batch Conversion</span>
+            </button>
           </div>
           <div class="nav-group" data-nav-group>
             <span class="nav-group-label">History</span>
@@ -220,6 +223,13 @@
           </ol>
         </nav>
 
+        <div id="selected-form-bar" class="selected-form-bar hidden" aria-live="polite">
+          <span class="selected-form-label">Selected form</span>
+          <span id="selected-form-code" class="selected-form-code"></span>
+          <span id="selected-form-name" class="selected-form-name"></span>
+          <button id="selected-form-change" class="text-button" type="button">Change</button>
+        </div>
+
         <section class="card wizard-stage" data-wizard-stage="1" aria-labelledby="report-title">
           <div class="section-heading">
             <span class="step-number">01</span>
@@ -255,6 +265,41 @@
             </div>
           </fieldset>
           <fieldset class="report-category">
+            <legend>Final Withholding Tax</legend>
+            <div class="report-card-grid">
+              <label class="report-option">
+                <input type="radio" name="report-type-choice" value="1601FQ">
+                <span class="report-option-content">
+                  <span class="report-code">1601FQ · QAP</span>
+                  <strong>Quarterly Alphalist of Payees (Final)</strong>
+                  <span class="report-form">BIR Form 1601-FQ</span>
+                  <span class="report-description">Quarterly payees subject to final withholding tax. DAT layout not yet verified by BIR.</span>
+                </span>
+                <span class="report-check" aria-hidden="true">✓</span>
+              </label>
+              <label class="report-option">
+                <input type="radio" name="report-type-choice" value="0619F">
+                <span class="report-option-content">
+                  <span class="report-code">0619F · Worksheet</span>
+                  <strong>Monthly Remittance Worksheet</strong>
+                  <span class="report-form">BIR Form 0619-F</span>
+                  <span class="report-description">Tax withheld per ATC for the month, to enter in eBIRForms. Excel output, not a DAT file.</span>
+                </span>
+                <span class="report-check" aria-hidden="true">✓</span>
+              </label>
+              <label class="report-option">
+                <input type="radio" name="report-type-choice" value="2306">
+                <span class="report-option-content">
+                  <span class="report-code">2306 · Certificate data</span>
+                  <strong>Certificate of Final Tax Withheld</strong>
+                  <span class="report-form">BIR Form 2306</span>
+                  <span class="report-description">Per-payee income and tax withheld for the quarter, to prepare certificates. Excel output.</span>
+                </span>
+                <span class="report-check" aria-hidden="true">✓</span>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset class="report-category">
             <legend>Value-Added Tax (VAT)</legend>
             <div class="report-card-grid">
               <label class="report-option">
@@ -274,6 +319,26 @@
                   <strong>Quarterly Value-Added Tax Return</strong>
                   <span class="report-form">BIR Form 2550Q</span>
                   <span class="report-description">Quarterly summary alphalist of withholding taxes (SAWT) for VAT.</span>
+                </span>
+                <span class="report-check" aria-hidden="true">✓</span>
+              </label>
+              <label class="report-option">
+                <input type="radio" name="report-type-choice" value="SLS">
+                <span class="report-option-content">
+                  <span class="report-code">SLS · SLSP Sales</span>
+                  <strong>Summary List of Sales</strong>
+                  <span class="report-form">BIR RELIEF · Sales</span>
+                  <span class="report-description">Customers with exempt, zero-rated and taxable sales and output VAT.</span>
+                </span>
+                <span class="report-check" aria-hidden="true">✓</span>
+              </label>
+              <label class="report-option">
+                <input type="radio" name="report-type-choice" value="SLP">
+                <span class="report-option-content">
+                  <span class="report-code">SLP · SLSP Purchases</span>
+                  <strong>Summary List of Purchases</strong>
+                  <span class="report-form">BIR RELIEF · Purchases</span>
+                  <span class="report-description">Suppliers with exempt, zero-rated, services, capital goods and other purchases and input VAT.</span>
                 </span>
                 <span class="report-check" aria-hidden="true">✓</span>
               </label>
@@ -384,6 +449,10 @@
               </label>
             </div>
           </fieldset>
+          <div id="template-download" class="template-download hidden">
+            <span class="field-hint">Need a starting workbook? The template has the right headings, dropdowns for ATC codes and an Instructions sheet. Fill it in, then upload it in step 2 as <strong>Excel · Data only</strong>.</span>
+            <button id="template-download-button" class="secondary-button compact-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> <span id="template-download-form">Download Excel template</span></button>
+          </div>
         </section>
 
         <section class="card upload-card wizard-stage hidden" data-wizard-stage="2" aria-labelledby="upload-title">
@@ -412,15 +481,6 @@
                   <span class="report-code">Excel · BIR report layout</span>
                   <strong>Formatted MAP / QAP / SAWT</strong>
                   <span class="report-description">Printed alphalist with title, numbered headings and Grand Total. Totals are reconciled.</span>
-                </span>
-                <span class="report-check" aria-hidden="true">✓</span>
-              </label>
-              <label class="report-option">
-                <input type="radio" name="source-mode" value="sql-json">
-                <span class="report-option-content">
-                  <span class="report-code">Data pull · SQL→JSON</span>
-                  <strong>System result file</strong>
-                  <span class="report-description">The formType/details JSON produced by the SQL-to-JSON contract.</span>
                 </span>
                 <span class="report-check" aria-hidden="true">✓</span>
               </label>
@@ -511,6 +571,21 @@
               <span id="agent-name-error" class="field-error" aria-live="polite"></span>
             </div>
           </div>
+          <div id="agent-slsp-fields" class="form-grid form-grid-agent agent-slsp-fields hidden">
+            <div class="field">
+              <label for="agent-trade-name">Trade name <span class="field-optional">(optional)</span></label>
+              <input id="agent-trade-name" type="text" autocomplete="off" placeholder="Business or trade name">
+            </div>
+            <div class="field">
+              <label for="agent-address1">Address line 1 <span class="field-optional">(optional)</span></label>
+              <input id="agent-address1" type="text" autocomplete="off" placeholder="Sub-street, street, barangay">
+            </div>
+            <div class="field">
+              <label for="agent-address2">Address line 2 <span class="field-optional">(optional)</span></label>
+              <input id="agent-address2" type="text" autocomplete="off" placeholder="City or municipality, province, ZIP code">
+            </div>
+            <span class="field-hint field-wide">Written to the SLSP header. Special characters such as commas and periods are removed.</span>
+          </div>
           <div class="agent-actions">
             <button id="agent-save" class="secondary-button compact-btn" type="button">Save as entity</button>
             <span id="agent-save-status" class="field-hint" aria-live="polite"></span>
@@ -545,6 +620,7 @@
               <span id="stat-totals-caption" class="stat-caption">Control Totals</span>
             </article>
           </div>
+          <ul id="preflight-notices" class="output-notices hidden"></ul>
           <div id="column-status" class="column-status" aria-live="polite"></div>
           <div class="card grid-card">
             <div class="grid-toolbar">
@@ -579,12 +655,13 @@
           <div id="result-card" class="card result-card hidden" role="status" aria-live="polite">
             <span class="result-icon tint-green" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
             <div class="result-body">
-              <h2>DAT file is ready</h2>
+              <h2 id="result-title">DAT file is ready</h2>
               <p id="result-filename" class="result-filename"></p>
               <p id="result-summary" class="result-summary"></p>
+              <ul id="result-notices" class="output-notices hidden"></ul>
               <dl id="export-facts" class="export-facts"></dl>
               <div class="result-actions">
-                <a id="download-result" class="primary-button download-link" href="#" download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download DAT file</a>
+                <a id="download-result" class="primary-button download-link" href="#" download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> <span id="download-result-label">Download DAT file</span></a>
                 <button id="convert-again-button" class="secondary-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg> Start new conversion</button>
               </div>
             </div>
@@ -613,7 +690,7 @@
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
             </button>
             <button id="convert-button" class="primary-button hidden" type="submit" disabled>
-              <span>Generate DAT file</span>
+              <span id="convert-button-label">Generate DAT file</span>
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
             </button>
           </div>
@@ -660,8 +737,13 @@
               <option value="">All</option>
               <option value="1600VT">1600VT</option>
               <option value="1601EQ">1601EQ</option>
+              <option value="1601FQ">1601FQ</option>
+              <option value="0619F">0619F</option>
+              <option value="2306">2306</option>
               <option value="2550M">2550M</option>
               <option value="2550Q">2550Q</option>
+              <option value="SLS">SLS</option>
+              <option value="SLP">SLP</option>
               <option value="AT">AT</option>
               <option value="CRB">CRB</option>
               <option value="DJ">DJ</option>
@@ -742,6 +824,93 @@
               <tbody id="history-table-body">
                 <tr>
                   <td colspan="9" class="empty-state">Loading conversion history...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Batch Conversion View (Standard Users and Administrators; Milestones Phase 4) -->
+      <section id="batch-view" class="view hidden" aria-labelledby="batch-title">
+        <header class="page-header">
+          <p class="page-eyebrow">Converter</p>
+          <h1 id="batch-title">Batch Conversion</h1>
+          <p class="page-description">Convert several worksheets for one return period and one withholding agent. Each worksheet becomes a row with its own form, checks and DAT file. Excel data-only sheets only; files stay in your browser.</p>
+        </header>
+
+        <div class="card batch-settings">
+          <h2 class="subsection-title batch-settings-title">Return period and withholding agent</h2>
+          <div class="form-grid batch-settings-grid">
+            <div class="field">
+              <label for="batch-period">Return period <span class="required-mark">*</span></label>
+              <input id="batch-period" type="month" required>
+              <span class="field-hint">Quarterly forms use the quarter of this month.</span>
+            </div>
+            <div class="field">
+              <label for="batch-agent-tin">Agent TIN <span class="required-mark">*</span></label>
+              <input id="batch-agent-tin" type="text" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="XXX-XXX-XXX" required>
+            </div>
+            <div class="field">
+              <label for="batch-agent-branch">Branch code <span class="required-mark">*</span></label>
+              <input id="batch-agent-branch" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="000 or 0000" required>
+            </div>
+            <div class="field">
+              <label for="batch-agent-rdo">RDO code <span class="required-mark">*</span></label>
+              <input id="batch-agent-rdo" type="text" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="3 digits" required>
+            </div>
+            <div class="field batch-span-2">
+              <label for="batch-agent-name">Registered name <span class="required-mark">*</span></label>
+              <input id="batch-agent-name" type="text" maxlength="50" autocomplete="organization" placeholder="Withholding agent registered name" required>
+            </div>
+            <div class="field batch-span-2">
+              <label for="batch-default-form">Default form</label>
+              <select id="batch-default-form"></select>
+              <span class="field-hint">Used for sheets that are not a converter template or named after a form.</span>
+            </div>
+            <div class="field">
+              <label for="batch-agent-trade-name">Trade name <span class="field-optional">(SLSP, optional)</span></label>
+              <input id="batch-agent-trade-name" type="text" autocomplete="off" placeholder="Business or trade name">
+            </div>
+            <div class="field">
+              <label for="batch-agent-address1">Address line 1 <span class="field-optional">(SLSP, optional)</span></label>
+              <input id="batch-agent-address1" type="text" autocomplete="off" placeholder="Sub-street, street, barangay">
+            </div>
+            <div class="field batch-span-2">
+              <label for="batch-agent-address2">Address line 2 <span class="field-optional">(SLSP, optional)</span></label>
+              <input id="batch-agent-address2" type="text" autocomplete="off" placeholder="City or municipality, province, ZIP code">
+            </div>
+          </div>
+          <p id="batch-settings-error" class="error-message hidden" role="alert"></p>
+        </div>
+
+        <div class="card batch-files">
+          <div class="batch-toolbar">
+            <label class="primary-button compact-btn file-button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add workbooks<input id="batch-files" class="visually-hidden" type="file" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+            <button id="batch-convert-all" class="secondary-button compact-btn" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-convert"/></svg> Convert all ready</button>
+            <button id="batch-clear" class="secondary-button compact-btn" type="button" disabled>Clear batch</button>
+            <span class="batch-template">
+              <select id="batch-template-form" aria-label="Form for the Excel template"></select>
+              <button id="batch-template-download" class="secondary-button compact-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Template</button>
+            </span>
+          </div>
+          <p id="batch-summary" class="field-hint" aria-live="polite">No workbooks added.</p>
+          <div class="table-wrap">
+            <table class="data-table batch-table" id="batch-table">
+              <caption class="visually-hidden">Worksheets in this batch</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Workbook · sheet</th>
+                  <th scope="col">Form</th>
+                  <th scope="col">Rows</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Details</th>
+                  <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="batch-table-body">
+                <tr>
+                  <td colspan="6" class="empty-state">Add one or more .xlsx workbooks. Every worksheet is listed here.</td>
                 </tr>
               </tbody>
             </table>

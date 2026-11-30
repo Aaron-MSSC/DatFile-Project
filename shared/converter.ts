@@ -1,5 +1,5 @@
 import { BIR_ATC_REFERENCE } from "./atc-reference.ts";
-import type { BuildDatInput, BuildDatResult, Cell, ReportDefinition } from "./types.ts";
+import type { AgentInfo, BuildDatInput, BuildDatResult, Cell, ReportDefinition } from "./types.ts";
 
 /** Selected reporting period as returned by parsePeriod. */
 type SelectedPeriod = { formatted: string; filename: string };
@@ -57,6 +57,21 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
       controlType: "C1",
       controlCode: "1601EQ",
       schedule: "D1"
+    },
+    // ASSUMPTION (approved 29 November 2026, pending verification): the BIR
+    // documentation gives only the QAP filename rule for 1601FQ. The record
+    // layout below is the 1601EQ QAP layout with the 1601FQ form codes, and it
+    // must be checked against a reference DAT from the BIR Alphalist module.
+    "1601FQ": {
+      title: "Quarterly Alphalist of Payees - Final Tax (QAP)",
+      headerType: "HQAP",
+      headerCode: "H1601FQ",
+      detailType: "D1",
+      detailCode: "1601FQ",
+      controlType: "C1",
+      controlCode: "1601FQ",
+      schedule: "D1",
+      layoutVerified: false
     },
     "2550M": {
       title: "Monthly Value-Added Tax Declaration (SAWT 2550M)",
@@ -126,6 +141,12 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
 
   /** Canonical alphalist field keys (keys of COLUMNS). */
   type AlphalistField = keyof typeof COLUMNS;
+
+  /** Alphalist forms whose Reporting Month column may be any month of the selected quarter. */
+  const QUARTERLY_ALPHALIST = new Set(["1601EQ", "1601FQ", "2550Q", "2306"]);
+
+  /** Shown on every file generated from a layout that is not yet verified against a BIR reference DAT. */
+  const UNVERIFIED_LAYOUT_NOTICE = "This DAT layout has not yet been verified against a BIR reference file. Validate it in the BIR Alphalist Data Entry and Validation module before filing.";
 
   const ATC_REFERENCE = BIR_ATC_REFERENCE;
   const VALID_ATC_CODES = new Set(ATC_REFERENCE.map((entry) => entry.code));
@@ -315,11 +336,113 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
     }
   };
 
+  // SLSP — Summary List of Sales (SLS) and Purchases (SLP). Layout from the
+  // Sales/Purchase Transaction tables in Documentation/Documentation.pdf and
+  // their sample DAT files. Aliases: the sample Excel headings (client_TIN,
+  // companyName, ...) and the BIR Sales/Purchase Transaction report headings.
+  const SLSP_NAME_COLUMNS: Record<string, string[]> = {
+    registeredName: ["companyname", "registeredname", "registerednamepayee"],
+    lastName: ["lastname", "lastnamepayee"],
+    firstName: ["firstname", "firstnamepayee"],
+    middleName: ["middlename", "middlenamepayee"],
+    address1: ["address1", "addr1", "addressline1"],
+    address2: ["address2", "addr2", "addressline2"]
+  };
+
+  const SLSP_COLUMNS: Record<string, Record<string, string[]>> = {
+    SLS: {
+      tin: ["clienttin", "customertin", "tin", "tinpayee", "taxidentificationnumber"],
+      ...SLSP_NAME_COLUMNS,
+      exempt: ["exempt", "exemptsales", "amountofexemptsales"],
+      zeroRated: ["zerorated", "zeroratedsales", "amountofzeroratedsales"],
+      taxBase: ["taxablenetofvat", "taxbase", "taxablesales", "amountoftaxablesale", "amountoftaxablesales"],
+      outputVat: ["outputvat", "outputtax", "amountofoutputtax"],
+      vatRate: ["vatrate", "taxrate"],
+      totalSales: ["totalsales", "amountofgrosssales"],
+      grossTaxable: ["grosstaxable", "grosstaxablesales", "amountofgrosstaxablesale", "amountofgrosstaxablesales"]
+    },
+    SLP: {
+      tin: ["vendortin", "suppliertin", "tin", "tinpayee", "taxidentificationnumber"],
+      ...SLSP_NAME_COLUMNS,
+      exempt: ["exempt", "exemptpurchases", "amountofexemptpurchase", "amountofexemptpurchases"],
+      zeroRated: ["zerorated", "zeroratedpurchases", "amountofzeroratedpurchase", "amountofzeroratedpurchases"],
+      services: ["services", "purchaseofservices", "amountofpurchaseofservices"],
+      capitalGoods: ["capitalgoods", "purchaseofcapitalgoods", "amountofpurchaseofcapitalgoods"],
+      otherGoods: ["otherthancapitalgoods", "goodsotherthancapitalgoods", "otherthancapitalgood", "amountofpurchaseofgoodsotherthancapital", "amountofpurchaseofgoodsotherthancapitalgoods"],
+      taxBase: ["taxablenetofvat", "taxablepurchases", "amountoftaxablepurchase", "amountoftaxablepurchases"],
+      inputVat: ["inputvat", "inputtax", "amountofinputtax"],
+      vatRate: ["vatrate", "taxrate"],
+      totalPurchases: ["totalpurchases", "amountofgrosspurchase", "amountofgrosspurchases"]
+    }
+  };
+
+  type SlspDefinition = {
+    title: string;
+    /** FTYPE_CODE: S (sales) or P (purchases). */
+    ftype: "S" | "P";
+    /** Detail amount fields in DAT order; the header carries their totals in the same order. */
+    amounts: string[];
+    /** Amounts that make up the VAT base; a VAT rate is required when any is non-zero. */
+    taxable: string[];
+    /** Optional cross-checks: when the total column is present, it must equal the sum of the parts. */
+    checks: { total: string; parts: string[] }[];
+  };
+
+  const SLSP_REPORTS: Record<string, SlspDefinition> = {
+    SLS: {
+      title: "Summary List of Sales (SLSP)",
+      ftype: "S",
+      amounts: ["exempt", "zeroRated", "taxBase", "outputVat"],
+      taxable: ["taxBase", "outputVat"],
+      checks: [
+        { total: "totalSales", parts: ["exempt", "zeroRated", "taxBase"] },
+        { total: "grossTaxable", parts: ["taxBase", "outputVat"] }
+      ]
+    },
+    SLP: {
+      title: "Summary List of Purchases (SLSP)",
+      ftype: "P",
+      amounts: ["exempt", "zeroRated", "services", "capitalGoods", "otherGoods", "inputVat"],
+      taxable: ["services", "capitalGoods", "otherGoods", "inputVat"],
+      checks: [
+        { total: "taxBase", parts: ["services", "capitalGoods", "otherGoods"] },
+        { total: "totalPurchases", parts: ["exempt", "zeroRated", "services", "capitalGoods", "otherGoods"] }
+      ]
+    }
+  };
+
+  const SLSP_LABELS: Record<string, string> = {
+    tin: "TIN",
+    registeredName: "Company Name",
+    lastName: "Last Name",
+    firstName: "First Name",
+    middleName: "Middle Name",
+    address1: "Address 1",
+    address2: "Address 2",
+    exempt: "Exempt",
+    zeroRated: "Zero Rated",
+    taxBase: "Taxable Net of VAT",
+    outputVat: "Output VAT",
+    services: "Services",
+    capitalGoods: "Capital Goods",
+    otherGoods: "Other than Capital Goods",
+    inputVat: "Input VAT",
+    vatRate: "VAT Rate",
+    totalSales: "Total Sales",
+    grossTaxable: "Gross Taxable",
+    totalPurchases: "Total Purchases"
+  };
+
   const REPORT_COLUMNS: Record<string, string[]> = {
+    SLS: ["tin", "registeredName", "lastName", "firstName", "middleName", "exempt", "zeroRated", "taxBase", "outputVat", "vatRate"],
+    SLP: ["tin", "registeredName", "lastName", "firstName", "middleName", "exempt", "zeroRated", "services", "capitalGoods", "otherGoods", "inputVat", "vatRate"],
     "1600VT": REQUIRED_COLUMNS.map(([field]) => field),
     "1601EQ": REQUIRED_COLUMNS.map(([field]) => field),
     "2550M": REQUIRED_COLUMNS.map(([field]) => field),
     "2550Q": REQUIRED_COLUMNS.map(([field]) => field),
+    "1601FQ": REQUIRED_COLUMNS.map(([field]) => field),
+    "0619F": REQUIRED_COLUMNS.map(([field]) => field),
+    "2306": REQUIRED_COLUMNS.map(([field]) => field),
     AT: ["datetime", "userCode", "username", "module", "action", "reference", "details", "amount"],
     CRB: ["date", "debit", "credit"],
     CMJ: ["date", "tin", "name", "amount", "net"],
@@ -436,8 +559,8 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
 
   function getColumnSuggestions(headers: readonly unknown[], reportType: string): ColumnSuggestion[] {
     const normalizedHeaders = headers.map(normalizeHeader);
-    const columnMap: Record<string, string[]> = LEDGER_COLUMNS[reportType] || COLUMNS;
-    const requiredFields = reportType && LEDGER_COLUMNS[reportType]
+    const columnMap: Record<string, string[]> = LEDGER_COLUMNS[reportType] || SLSP_COLUMNS[reportType] || COLUMNS;
+    const requiredFields = reportType && (LEDGER_COLUMNS[reportType] || SLSP_COLUMNS[reportType])
       ? getRequiredColumns(reportType)
       : REQUIRED_COLUMNS.map(([field]) => field);
     const suggestions: ColumnSuggestion[] = [];
@@ -517,7 +640,7 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
     }
 
     const cents = Math.sign(cleaned) * Math.round((Math.abs(cleaned) + Number.EPSILON) * 100);
-    if (!Number.isSafeInteger(cents) || cents > 9999999999999) {
+    if (!Number.isSafeInteger(cents) || Math.abs(cents) > 9999999999999) {
       errors.push(`Row ${rowNumber}: ${label} exceeds the documented 11-digit amount limit.`);
       return null;
     }
@@ -584,13 +707,14 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
   }
 
   function getMissingColumns(headers: readonly unknown[], reportType: string): string[] {
-    const aliases = LEDGER_COLUMNS[reportType];
+    const aliases = LEDGER_COLUMNS[reportType] || SLSP_COLUMNS[reportType];
     if (aliases) {
+      const labels = SLSP_COLUMNS[reportType] ? SLSP_LABELS : REPORT_COLUMN_LABELS;
       const normalizedHeaders = headers.map(normalizeHeader);
       return getRequiredColumns(reportType)
-        // Non-null: REPORT_COLUMNS lists, for each ledger type, only keys of its LEDGER_COLUMNS entry.
+        // Non-null: REPORT_COLUMNS lists, for each ledger or SLSP type, only keys of its alias map.
         .filter((field) => !normalizedHeaders.some((header) => aliases[field]!.includes(header)))
-        .map((field) => REPORT_COLUMN_LABELS[field] || field);
+        .map((field) => labels[field] || field);
     }
 
     const columns = findColumns(headers);
@@ -600,10 +724,14 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
   }
 
   function ledgerColumns(headers: readonly unknown[], reportType: string): Record<string, number> {
+    // Non-null: only buildLedgerDat and buildSlspDat call this, for keys of their alias maps.
+    return aliasColumns(headers, LEDGER_COLUMNS[reportType] || SLSP_COLUMNS[reportType]!);
+  }
+
+  function aliasColumns(headers: readonly unknown[], map: Record<string, string[]>): Record<string, number> {
     const normalizedHeaders = headers.map(normalizeHeader);
     return Object.fromEntries(
-      // Non-null: only buildLedgerDat calls this, and only for keys of LEDGER_COLUMNS.
-      Object.entries(LEDGER_COLUMNS[reportType]!).map(([field, aliases]) => [
+      Object.entries(map).map(([field, aliases]) => [
         field,
         normalizedHeaders.findIndex((header) => aliases.includes(header))
       ])
@@ -1251,11 +1379,250 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
     };
   }
 
+  /** An alphalist row that passed validation. Amounts and rate are in cents (hundredths). */
+  type AlphalistDetail = {
+    rowNumber: number;
+    tin: string;
+    branch: string;
+    name: string;
+    lastName: string;
+    firstName: string;
+    middleName: string;
+    atc: string;
+    nature: string;
+    rate: number;
+    income: number;
+    withheld: number;
+    /** MM/YYYY from the optional Reporting Month column, or null. */
+    reportingMonth: string | null;
+  };
+
+  // Validates alphalist rows (MAP, QAP, SAWT and the final-tax worksheets).
+  // Row errors are pushed to errors; only rows without errors are returned.
+  function parseAlphalistRows(
+    headers: readonly unknown[],
+    rows: readonly Cell[][],
+    rowNumbers: readonly number[],
+    reportType: string,
+    selectedPeriod: SelectedPeriod,
+    columns: Record<AlphalistField, number>,
+    errors: string[]
+  ): AlphalistDetail[] {
+    const details: AlphalistDetail[] = [];
+    rows.forEach((row, index) => {
+      const rowNumber = rowNumbers[index] ?? index + 2;
+      const values = Array.isArray(row) ? row : [];
+
+      if (values.every((value) => value === null || value === undefined || String(value).trim() === "")) {
+        return;
+      }
+
+      const rowErrorsBefore = errors.length;
+      const payeeTin = normalizeTin(values[columns.tin], "Vendor TIN", errors, rowNumber);
+      const payeeBranch = normalizeNumericId(values[columns.branch], "Branch Code", 3, 4, errors, rowNumber);
+      const name = cleanText(values[columns.registeredName]);
+      const lastName = cleanText(values[columns.lastName]);
+      const firstName = cleanText(values[columns.firstName]);
+      const middleName = cleanText(values[columns.middleName]);
+      const atc = cleanText(values[columns.atc]);
+      const nature = columns.nature >= 0 ? cleanText(values[columns.nature]) : "";
+      const income = parseAmount(values[columns.income], "Income Payment", errors, rowNumber, false);
+      const rate = parseAmount(values[columns.rate], "Tax Rate", errors, rowNumber, true);
+      const withheld = parseAmount(values[columns.withheld], "Tax Amount", errors, rowNumber, false);
+
+      const limitedText: [string, number, string][] = [
+        [name, 50, "Company Name"],
+        [lastName, 30, "Last Name"],
+        [firstName, 30, "First Name"],
+        [middleName, 30, "Middle Name"],
+        [atc, 5, "ATC"],
+        [nature, 50, "Nature of Income"]
+      ];
+
+      for (const [text, width, label] of limitedText) {
+        if (text.length > width) {
+          errors.push(`Row ${rowNumber}: ${label} must be ${width} characters or fewer after removing special characters.`);
+        }
+      }
+
+      if (rate !== null && rate > 9999) {
+        errors.push(`Row ${rowNumber}: Tax Rate cannot exceed 99.99.`);
+      }
+
+      if (atc) {
+        // rate can really be null here (blank Tax Rate, error already pushed): the
+        // cast keeps the JS behaviour, where formatCents(null) gives "0.00" and
+        // validateAtcTaxRate ignores its rate argument.
+        const atcRate = validateAtcTaxRate(atc, formatCents(rate as number));
+        if (!atcRate.valid) {
+          errors.push(`Row ${rowNumber}: ATC ${atcRate.atc} is not present in the BIR DAT validator ATC reference.`);
+        }
+      }
+
+      if (columns.reportingMonth >= 0 && values[columns.reportingMonth] !== "" && values[columns.reportingMonth] !== undefined) {
+        const rowPeriod = parseSourcePeriod(values[columns.reportingMonth]);
+        if (!rowPeriod) {
+          errors.push(`Row ${rowNumber}: Reporting Month must use MM/YYYY, MM/DD/YYYY, DD/MM/YYYY, or YYYY-MM-DD.`);
+        } else if (QUARTERLY_ALPHALIST.has(reportType)) {
+          if (!periodsInSameQuarter(rowPeriod, selectedPeriod.formatted)) {
+            errors.push(`Row ${rowNumber}: Reporting Month does not match the selected reporting quarter.`);
+          }
+        } else if (rowPeriod !== selectedPeriod.formatted) {
+          errors.push(`Row ${rowNumber}: Reporting Month does not match the selected reporting period.`);
+        }
+      }
+
+      // parseAmount pushes an error before every null return, so the null checks never
+      // change the outcome here; they only narrow the amounts to number for the code below.
+      if (errors.length !== rowErrorsBefore || income === null || rate === null || withheld === null) {
+        return;
+      }
+
+      const reportingMonth = columns.reportingMonth >= 0 ? parseSourcePeriod(values[columns.reportingMonth]) : null;
+      details.push({ rowNumber, tin: payeeTin, branch: payeeBranch, name, lastName, firstName, middleName, atc, nature, rate, income, withheld, reportingMonth });
+    });
+    return details;
+  }
+
+  /** Header-and-detail SLSP file (no control record), per the documented Sales/Purchase Transaction layouts. */
+  function buildSlspDat({ headers, rows, rowNumbers, reportType, selectedPeriod, agentTin, agentRdo, agentName, agent }: {
+    headers: readonly unknown[];
+    rows: readonly Cell[][];
+    rowNumbers: readonly number[];
+    reportType: string;
+    selectedPeriod: SelectedPeriod;
+    agentTin: string;
+    agentRdo: string;
+    agentName: string;
+    agent: AgentInfo;
+  }): BuildDatResult {
+    // Non-null: buildDat calls this only for SLSP_REPORTS keys, which are also SLSP_COLUMNS keys.
+    const definition = SLSP_REPORTS[reportType]!;
+    const aliases = SLSP_COLUMNS[reportType]!;
+    const columns = ledgerColumns(headers, reportType);
+    const missingColumns = getMissingColumns(headers, reportType);
+    if (missingColumns.length) {
+      return { errors: [`Missing required Excel columns: ${missingColumns.join(", ")}.`], filename: "", text: "", columns, missingColumns };
+    }
+
+    const errors: string[] = [];
+    const label = (field: string) => SLSP_LABELS[field] || field;
+    const isBlank = (value: Cell) => value === null || value === undefined || String(value).trim() === "";
+    type SlspRow = { tin: string; names: string[]; addresses: string[]; amounts: number[] };
+    const details: SlspRow[] = [];
+    const totals = definition.amounts.map(() => 0);
+    const rates = new Set<number>();
+
+    rows.forEach((row, index) => {
+      const rowNumber = rowNumbers[index] ?? index + 2;
+      const values = Array.isArray(row) ? row : [];
+      if (values.every(isBlank)) return;
+
+      const before = errors.length;
+      const source = findColumnValues(columns, values, Object.keys(aliases));
+      const tin = normalizeTin(source.tin, label("tin"), errors, rowNumber);
+      const name = cleanLedgerText(source.registeredName, label("registeredName"), rowNumber, errors, false, 50);
+      const lastName = cleanLedgerText(source.lastName, label("lastName"), rowNumber, errors, false, 30);
+      const firstName = cleanLedgerText(source.firstName, label("firstName"), rowNumber, errors, false, 30);
+      const middleName = cleanLedgerText(source.middleName, label("middleName"), rowNumber, errors, false, 30);
+      if (!name && !(lastName && firstName)) {
+        errors.push(`Row ${rowNumber}: Enter the Company Name, or the Last Name and First Name of an individual.`);
+      }
+      const address1 = cleanLedgerText(source.address1, label("address1"), rowNumber, errors, false);
+      const address2 = cleanLedgerText(source.address2, label("address2"), rowNumber, errors, false);
+
+      // Negative amounts are kept as given (adjustments; the documented sample has negative capital goods).
+      const amounts = definition.amounts.map((field) => parseAmount(source[field], label(field), errors, rowNumber, false, true));
+      const byField = Object.fromEntries(definition.amounts.map((field, i) => [field, amounts[i] ?? 0]));
+      for (const check of definition.checks) {
+        if (isBlank(source[check.total] as Cell)) continue;
+        const total = parseAmount(source[check.total], label(check.total), errors, rowNumber, false, true);
+        const parts = check.parts.map((field) => byField[field] ?? 0);
+        if (total !== null && amounts.every((amount) => amount !== null)) {
+          const sum = parts.reduce((a, b) => a + b, 0);
+          if (total !== sum) {
+            errors.push(`Row ${rowNumber}: ${label(check.total)} (${formatCents(total)}) does not equal ${check.parts.map(label).join(" + ")} (${formatCents(sum)}).`);
+          }
+        }
+      }
+      const rate = parseAmount(source.vatRate, label("vatRate"), errors, rowNumber, false);
+      if (rate !== null && rate > 9999) errors.push(`Row ${rowNumber}: VAT Rate cannot exceed 99.99.`);
+      const hasTaxable = definition.taxable.some((field) => (byField[field] ?? 0) !== 0);
+      if (rate === 0 && hasTaxable) {
+        errors.push(`Row ${rowNumber}: VAT Rate is required when the row has a taxable amount or VAT.`);
+      }
+
+      if (errors.length !== before || amounts.some((amount) => amount === null)) return;
+      if (rate) rates.add(rate);
+      // Cast: the check above returned for any null amount.
+      const parsed = amounts as number[];
+      parsed.forEach((amount, i) => { totals[i]! += amount; });
+      details.push({ tin, names: [name, lastName, firstName, middleName], addresses: [address1, address2], amounts: parsed });
+    });
+
+    if (!details.length && !errors.length) {
+      errors.push("No valid detail rows were found in the selected worksheet.");
+    }
+    if (rates.size > 1) {
+      errors.push(`All rows must use the same VAT Rate; found ${[...rates].map(formatCents).join(", ")}. The DAT header holds a single rate.`);
+    }
+    if (totals.some((total) => Math.abs(total) > 9999999999999)) {
+      errors.push("A column total exceeds the documented 11-digit amount limit.");
+    }
+    const agentNames = [agent?.lastName, agent?.firstName, agent?.middleName].map((value) => cleanText(value ?? ""));
+    agentNames.forEach((value, i) => {
+      if (value.length > 30) errors.push(`Withholding agent ${["Last", "First", "Middle"][i]} Name must be 30 characters or fewer after removing special characters.`);
+    });
+    if (errors.length) {
+      return { errors, filename: "", text: "", columns, missingColumns };
+    }
+
+    // RETRN_PERIOD: the sample DAT files give the last day of the month (MM/DD/YYYY) in header and details.
+    const [month, year] = selectedPeriod.formatted.split("/").map(Number) as [number, number];
+    const returnDate = `${String(month).padStart(2, "0")}/${String(new Date(year, month, 0).getDate()).padStart(2, "0")}/${year}`;
+    const [rate] = [...rates];
+    // TAX_RATE: the sample header writes 12 for a 12.00% rate.
+    const rateText = rate === undefined ? "0" : rate % 100 === 0 ? String(rate / 100) : formatCents(rate);
+    // Text fields are double-quoted as in the sample DAT files: always in the header, and
+    // in details only when non-empty. cleanText leaves no quotes or commas inside values.
+    const quoted = (text: string) => `"${text}"`;
+    const quotedIfSet = (text: string) => (text ? quoted(text) : "");
+
+    const headerTotals = definition.ftype === "P"
+      // TOTAL_CREDIT / TOTAL_NONCREDIT: the sample puts the whole input VAT as creditable and 0.00
+      // non-creditable; no source column classifies creditability. See Milestones 2.4.
+      ? [...totals.map(formatCents), formatCents(totals[totals.length - 1]!), formatCents(0)]
+      : totals.map(formatCents);
+    const header = [
+      "H", definition.ftype, quoted(agentTin), quoted(agentName),
+      ...agentNames.map(quoted),
+      quoted(cleanText(agent?.tradeName ?? "")), quoted(cleanText(agent?.address1 ?? "")), quoted(cleanText(agent?.address2 ?? "")),
+      ...headerTotals, agentRdo, returnDate, rateText
+    ];
+    const detailLines = details.map((detail) => [
+      "D", definition.ftype, quoted(detail.tin),
+      ...detail.names.map(quotedIfSet), ...detail.addresses.map(quotedIfSet),
+      ...detail.amounts.map(formatCents), agentTin, returnDate
+    ]);
+    const text = [header, ...detailLines].map((record) => record.join(",")).join("\r\n");
+
+    const totalLabels = definition.amounts.map((field) => `Total ${label(field).toLowerCase()} ${formatCents(totals[definition.amounts.indexOf(field)]!)}`);
+    return {
+      errors: [],
+      filename: `${agentTin}${definition.ftype}${selectedPeriod.filename}.DAT`,
+      text,
+      columns,
+      detailCount: details.length,
+      summary: `${details.length} detail ${details.length === 1 ? "record" : "records"} · ${totalLabels.join(" · ")}`,
+      reportTitle: definition.title
+    };
+  }
+
   function buildDat({ headers, rows, rowNumbers = [], reportType, period, agent }: BuildDatInput): BuildDatResult {
     const errors: string[] = [];
     const report = REPORTS[reportType];
 
-    if (!report && !LEDGER_COLUMNS[reportType]) {
+    if (!report && !LEDGER_COLUMNS[reportType] && !SLSP_REPORTS[reportType]) {
       return { errors: ["Choose a supported reporting type."], filename: "", text: "" };
     }
 
@@ -1268,6 +1635,14 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
     const agentBranch = fixedDigits(agent?.branch, "Withholding agent branch code", 3, 4, errors);
     const agentRdo = fixedDigits(agent?.rdo, "Withholding agent RDO code", 3, 3, errors);
     const agentName = metadataValue(agent?.name, "Withholding agent registered name", 50, errors);
+
+    if (SLSP_REPORTS[reportType]) {
+      // A null selectedPeriod always pushed an error above; the check only narrows the type.
+      if (errors.length || !selectedPeriod) {
+        return { errors, filename: "", text: "" };
+      }
+      return buildSlspDat({ headers, rows, rowNumbers, reportType, selectedPeriod, agentTin, agentRdo, agentName, agent });
+    }
 
     if (LEDGER_COLUMNS[reportType]) {
       // A null selectedPeriod always pushed an error above, so the null check
@@ -1304,137 +1679,68 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
       return { errors, filename: "", text: "", columns, missingColumns };
     }
 
+    const details = parseAlphalistRows(headers, rows, rowNumbers, reportType, selectedPeriod, columns, errors);
     const detailRows: string[][] = [];
     let totalIncome = 0;
     let totalWithheld = 0;
 
-    if (!missingColumns.length) {
-      rows.forEach((row, index) => {
-        const rowNumber = rowNumbers[index] ?? index + 2;
-        const values = Array.isArray(row) ? row : [];
+    for (const { tin: payeeTin, branch: payeeBranch, name, lastName, firstName, middleName, atc, nature, rate, income, withheld } of details) {
+      const detail = report.schedule
+        ? [
+            report.schedule,
+            report.detailCode,
+            String(detailRows.length + 1),
+            payeeTin,
+            payeeBranch,
+            name,
+            lastName,
+            firstName,
+            middleName,
+            selectedPeriod.formatted,
+            atc,
+            formatCents(rate),
+            formatCents(income),
+            formatCents(withheld)
+          ]
+        : report.isSawt
+        ? [
+            report.detailType,
+            report.detailCode,
+            String(detailRows.length + 1),
+            payeeTin,
+            payeeBranch,
+            name,
+            lastName,
+            firstName,
+            middleName,
+            selectedPeriod.formatted,
+            nature,
+            atc,
+            formatCents(rate),
+            formatCents(income),
+            formatCents(withheld)
+          ]
+        : [
+            report.detailType,
+            report.detailCode,
+            String(detailRows.length + 1),
+            payeeTin,
+            payeeBranch,
+            name,
+            lastName,
+            firstName,
+            middleName,
+            selectedPeriod.formatted,
+            atc,
+            nature,
+            formatCents(rate),
+            formatCents(income),
+            formatCents(withheld)
+          ];
 
-        if (values.every((value) => value === null || value === undefined || String(value).trim() === "")) {
-          return;
-        }
-
-        const rowErrorsBefore = errors.length;
-        const payeeTin = normalizeTin(values[columns.tin], "Vendor TIN", errors, rowNumber);
-        const payeeBranch = normalizeNumericId(values[columns.branch], "Branch Code", 3, 4, errors, rowNumber);
-        const name = cleanText(values[columns.registeredName]);
-        const lastName = cleanText(values[columns.lastName]);
-        const firstName = cleanText(values[columns.firstName]);
-        const middleName = cleanText(values[columns.middleName]);
-        const atc = cleanText(values[columns.atc]);
-        const nature = columns.nature >= 0 ? cleanText(values[columns.nature]) : "";
-        const income = parseAmount(values[columns.income], "Income Payment", errors, rowNumber, false);
-        const rate = parseAmount(values[columns.rate], "Tax Rate", errors, rowNumber, true);
-        const withheld = parseAmount(values[columns.withheld], "Tax Amount", errors, rowNumber, false);
-
-        const limitedText: [string, number, string][] = [
-          [name, 50, "Company Name"],
-          [lastName, 30, "Last Name"],
-          [firstName, 30, "First Name"],
-          [middleName, 30, "Middle Name"],
-          [atc, 5, "ATC"],
-          [nature, 50, "Nature of Income"]
-        ];
-
-        for (const [text, width, label] of limitedText) {
-          if (text.length > width) {
-            errors.push(`Row ${rowNumber}: ${label} must be ${width} characters or fewer after removing special characters.`);
-          }
-        }
-
-        if (rate !== null && rate > 9999) {
-          errors.push(`Row ${rowNumber}: Tax Rate cannot exceed 99.99.`);
-        }
-
-        if (atc) {
-          // rate can really be null here (blank Tax Rate, error already pushed): the
-          // cast keeps the JS behaviour, where formatCents(null) gives "0.00" and
-          // validateAtcTaxRate ignores its rate argument.
-          const atcRate = validateAtcTaxRate(atc, formatCents(rate as number));
-          if (!atcRate.valid) {
-            errors.push(`Row ${rowNumber}: ATC ${atcRate.atc} is not present in the BIR DAT validator ATC reference.`);
-          }
-        }
-
-        if (columns.reportingMonth >= 0 && values[columns.reportingMonth] !== "" && values[columns.reportingMonth] !== undefined) {
-          const rowPeriod = parseSourcePeriod(values[columns.reportingMonth]);
-          if (!rowPeriod) {
-            errors.push(`Row ${rowNumber}: Reporting Month must use MM/YYYY, MM/DD/YYYY, DD/MM/YYYY, or YYYY-MM-DD.`);
-          } else if (reportType === "1601EQ" || reportType === "2550Q") {
-            if (!periodsInSameQuarter(rowPeriod, selectedPeriod.formatted)) {
-              errors.push(`Row ${rowNumber}: Reporting Month does not match the selected reporting quarter.`);
-            }
-          } else if (rowPeriod !== selectedPeriod.formatted) {
-            errors.push(`Row ${rowNumber}: Reporting Month does not match the selected reporting period.`);
-          }
-        }
-
-        // parseAmount pushes an error before every null return, so the null checks never
-        // change the outcome here; they only narrow the amounts to number for the code below.
-        if (errors.length !== rowErrorsBefore || income === null || rate === null || withheld === null) {
-          return;
-        }
-
-        const detail = report.schedule
-          ? [
-              report.schedule,
-              report.detailCode,
-              String(detailRows.length + 1),
-              payeeTin,
-              payeeBranch,
-              name,
-              lastName,
-              firstName,
-              middleName,
-              selectedPeriod.formatted,
-              atc,
-              formatCents(rate),
-              formatCents(income),
-              formatCents(withheld)
-            ]
-          : report.isSawt
-          ? [
-              report.detailType,
-              report.detailCode,
-              String(detailRows.length + 1),
-              payeeTin,
-              payeeBranch,
-              name,
-              lastName,
-              firstName,
-              middleName,
-              selectedPeriod.formatted,
-              nature,
-              atc,
-              formatCents(rate),
-              formatCents(income),
-              formatCents(withheld)
-            ]
-          : [
-              report.detailType,
-              report.detailCode,
-              String(detailRows.length + 1),
-              payeeTin,
-              payeeBranch,
-              name,
-              lastName,
-              firstName,
-              middleName,
-              selectedPeriod.formatted,
-              atc,
-              nature,
-              formatCents(rate),
-              formatCents(income),
-              formatCents(withheld)
-            ];
-
-        detailRows.push(detail);
-        totalIncome += income;
-        totalWithheld += withheld;
-      });
+      detailRows.push(detail);
+      totalIncome += income;
+      totalWithheld += withheld;
     }
 
     if (!detailRows.length && !missingColumns.length) {
@@ -1515,8 +1821,49 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
       totalIncome: formatCents(totalIncome),
       totalWithheld: formatCents(totalWithheld),
       summary: `${detailRows.length} detail ${detailRows.length === 1 ? "record" : "records"} · Total income ${formatCents(totalIncome)} · Total tax withheld ${formatCents(totalWithheld)}`,
-      reportTitle: report.title
+      reportTitle: report.title,
+      ...(report.layoutVerified === false ? { notices: [UNVERIFIED_LAYOUT_NOTICE] } : {})
     };
+  }
+
+  /**
+   * Validates an alphalist-style worksheet without producing a DAT file. Used
+   * for outputs that have no BIR DAT format (the 0619-F remittance worksheet
+   * and 2306 certificate data). Same column, row, period and agent rules as
+   * buildDat; quarterly forms (QUARTERLY_ALPHALIST) accept any month of the quarter.
+   */
+  function validateAlphalist({ headers, rows, rowNumbers = [], reportType, period, agent }: BuildDatInput): {
+    errors: string[];
+    details: AlphalistDetail[];
+    selectedPeriod: SelectedPeriod | null;
+    agent: { tin: string; branch: string; rdo: string; name: string };
+    columns: Record<AlphalistField, number>;
+  } {
+    const errors: string[] = [];
+    const selectedPeriod = parsePeriod(period);
+    if (!selectedPeriod) errors.push("Choose a valid reporting month.");
+    const agentInfo = {
+      tin: fixedDigits(agent?.tin, "Withholding agent TIN", 9, 9, errors),
+      branch: fixedDigits(agent?.branch, "Withholding agent branch code", 3, 4, errors),
+      rdo: fixedDigits(agent?.rdo, "Withholding agent RDO code", 3, 3, errors),
+      name: metadataValue(agent?.name, "Withholding agent registered name", 50, errors)
+    };
+    const columns = findColumns(headers);
+    const missingColumns = REQUIRED_COLUMNS.filter(([field]) => columns[field] < 0).map(([, label]) => label);
+    if (missingColumns.length) errors.push(`Missing required Excel columns: ${missingColumns.join(", ")}.`);
+    if (errors.length || !selectedPeriod) {
+      return { errors, details: [], selectedPeriod, agent: agentInfo, columns };
+    }
+    const details = parseAlphalistRows(headers, rows, rowNumbers, reportType, selectedPeriod, columns, errors);
+    if (!details.length) errors.push("No valid detail rows were found in the selected worksheet.");
+    // Same aggregate limits as buildDat.
+    if (details.reduce((sum, row) => sum + row.income, 0) > 9999999999999) {
+      errors.push("Total income exceeds the documented 11-digit amount limit.");
+    }
+    if (details.reduce((sum, row) => sum + row.withheld, 0) > 9999999999999) {
+      errors.push("Total tax withheld exceeds the documented 11-digit amount limit.");
+    }
+    return { errors, details: errors.length ? [] : details, selectedPeriod, agent: agentInfo, columns };
   }
 
   function periodsInSameQuarter(sourcePeriod: string, selectedPeriod: string): boolean {
@@ -1912,8 +2259,13 @@ type ColumnSuggestion = { field: string; sourceHeader: unknown; confidence: numb
     return response.json();
   }
 
+export type { AlphalistDetail };
+
 export {
+  QUARTERLY_ALPHALIST,
   REPORTS,
+  SLSP_COLUMNS,
+  SLSP_REPORTS,
   LEDGER_COLUMNS,
   VALID_ATC_CODES,
   buildDat,
@@ -1931,5 +2283,6 @@ export {
   parsePeriod,
   parseSourcePeriod,
   splitTinBranch,
+  validateAlphalist,
   validateAtcTaxRate
 };

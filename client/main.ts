@@ -4,3 +4,4 @@
 import "./auth-client.ts";
 import "./history-client.ts";
 import "./app.ts";
+import "./batch-client.ts";

@@ -13,7 +13,7 @@ The converter is being delivered as a **feature of CoreSeed**. Its ERP integrati
 | **Phase 1** | Security, Identity & User Management | Core Completed; Security Hardening (1.1) Planned — identity to be delegated to CoreSeed (Phase 7) |
 | **Phase 2** | Schema Structure & BIR Form Coverage | In Progress (VAT SAWT & BOA Complete; WHT/Final WHT Expanding) |
 | **Phase 3** | Pre-Conversion Validation & Smart Normalization | Completed |
-| **Phase 4** | Downloadable Excel Templates & Batch Engine | Planned |
+| **Phase 4** | Downloadable Excel Templates & Batch Engine | In Progress (templates and batch engine implemented; 2307/SLSP templates and two report-layout items blocked on business input) |
 | **Phase 5** | Adaptive UI & Operator Experience | Completed |
 | **Phase 6** | Data Reconciliation & BIR Compliance Verification | Planned |
 | **Phase 7** | CoreSeed Integration & SAP Business One Data Source | In Progress (SAP pull implemented; mapping approval and UAT pending) |
@@ -75,11 +75,18 @@ Fixes for the findings in the *Security & Technical Design Review Change Log* (2
 Implement and verify exact BIR data structures, file formats (.DAT), and field mappings.
 
 ### 2.1 Final Withholding Tax (Final WHT)
+*Decision (29 November 2026):* 1601-FQ is generated as a DAT file on an approved, unverified layout. 0619-F and 2306 have no BIR DAT format, so they produce Excel worksheets. Design: [docs/superpowers/specs/2026-11-29-final-withholding-tax-design.md](docs/superpowers/specs/2026-11-29-final-withholding-tax-design.md).
+
 - [ ] **0619-F**: Monthly Remittance Return of Final Income Taxes Withheld.
   - [x] SQL-result JSON contract exposed for browser and server consumers.
-  - [ ] DAT record layout pending official field-level specification and accepted reference file.
-- [ ] **1601-FQ**: Quarterly Remittance Return of Final Income Taxes Withheld.
-- [ ] **EWT 2306**: Certificate of Final Tax Withheld At Source (data extraction and attachment generation).
+  - [x] Remittance worksheet (`shared/final-tax.ts`): tax base and tax withheld per ATC and rate for the month, plus the payee list, as Excel to key into eBIRForms/eFPS. Rows must belong to the selected month; a quarter-end month shows a notice that the third month is reported on 1601-FQ. Not a DAT file (AC-022 still holds).
+  - [ ] No BIR DAT format exists for 0619-F (filed in eBIRForms/eFPS). Revisit only if an official layout is supplied.
+- [ ] **1601-FQ**: Quarterly Alphalist of Payees for final tax (QAP).
+  - [x] DAT generation in the wizard, batch, templates and history: `HQAP,H1601FQ` header, `D1,1601FQ` details, `C1,1601FQ` control; filename `<TIN><Branch><MMYYYY>1601FQ.DAT`.
+  - [ ] **Verify the layout.** *Assumption:* the 1601-EQ QAP layout with 1601-FQ form codes; the BIR documentation gives only the filename rule. Every file shows "layout not yet verified". Needed: a reference DAT exported from the BIR Alphalist Data Entry and Validation module (v7.4, in `Datfile validator/`) for 2–3 fictitious payees; then update `test/golden/expected/1601FQ.dat` and remove `layoutVerified: false`.
+- [ ] **EWT 2306**: Certificate of Final Tax Withheld At Source.
+  - [x] Certificate data worksheet: one row per payee, ATC and rate for the calendar quarter, with 1st/2nd/3rd-month income when every row has a Reporting Month.
+  - [ ] Printable 2306 certificates (needs the official form layout), payor/payee addresses (not in the source columns), and a confirmed certificate period rule (*assumed:* calendar quarter of the selected month).
 
 ### 2.2 Expanded Withholding Tax (WHT)
 - [ ] **0619-E**: Monthly Remittance Form of Creditable Income Taxes Withheld.
@@ -96,12 +103,19 @@ Implement and verify exact BIR data structures, file formats (.DAT), and field m
 - [x] **2550Q**: Quarterly Value-Added Tax Return (SAWT 2550Q) — *Completed with multi-detail summation and control totals*.
 
 ### 2.4 BIR Reports / SLSP (Summary List of Sales and Purchases)
-- [ ] **Input VAT Summary / Purchase Transactions** (`SLSP Purchases`):
-  - Segregation of Taxable Purchases, Exempt Purchases, Zero-Rated Purchases, Capital Goods, and Goods Other Than Capital Goods.
-  - Supplier TIN, branch, name, address, and VAT amounts.
-- [ ] **Output VAT Summary / Sales Transactions** (`SLSP Sales`):
-  - Segregation of Taxable Sales, Exempt Sales, and Zero-Rated Sales.
-  - Customer TIN, branch, registered name, and output VAT.
+*Implemented 29 November 2026* from the Sales and Purchase Transaction layouts in `Documentation/Documentation.pdf` (field tables and sample DAT files). Design: [docs/superpowers/specs/2026-11-29-slsp-design.md](docs/superpowers/specs/2026-11-29-slsp-design.md).
+
+- [x] **Purchase Transactions** (`SLP`, SLSP Purchases): `H,P` header with totals of exempt, zero-rated, services, capital goods, other than capital goods and input VAT, then creditable and non-creditable input VAT, RDO, return date and VAT rate; one `D,P` detail per row; no control record. Filename `<TIN>P<MMYYYY>.DAT`. Reproduces the documentation's sample DAT byte for byte (`test/slsp.test.ts`).
+- [x] **Sales Transactions** (`SLS`, SLSP Sales): `H,S` header with totals of exempt, zero-rated, taxable net of VAT and output VAT; one `D,S` detail per row. Filename `<TIN>S<MMYYYY>.DAT`. Matches the sample's visible detail lines.
+  - [x] Excel templates follow the documentation's sample Excel headings (`client_TIN` / `Vendor_TIN`, `companyName`, `exempt`, `zeroRated`, ...); the BIR report headings ("Amount Of Exempt Sales", ...) are accepted as aliases.
+  - [x] Checks: 9-digit TIN; Company Name, or Last and First Name; optional `totalSales`, `grossTaxable`, `taxableNetofVat`, `totalPurchases` must equal the sum of their parts; one VAT rate per file, required on rows with taxable amounts.
+  - [x] Trade name and two address lines for the header, entered with the agent details (wizard step 3 and Batch).
+  - [ ] **Assumptions to confirm** (taken from the sample DAT where the field table disagrees or is silent):
+    - RETRN_PERIOD is the last day of the month (`MM/DD/YYYY`) in header and details; the field table says `MM/YYYY` for details.
+    - TAX_RATE is written without decimals when whole (`12`).
+    - Purchases TOTAL_CREDIT = total input VAT and TOTAL_NONCREDIT = 0.00, as in the sample; there is no source column for creditability.
+    - One detail per source row (no consolidation per TIN); CRLF line endings; monthly return period.
+  - [ ] Validate generated files in BIR RELIEF.
 - [ ] **Sales Report**: Transaction-level sales reconciliation report.
 - [ ] **Purchase Report**: Transaction-level purchase reconciliation report.
 
@@ -144,19 +158,22 @@ Guarantee input data integrity prior to DAT generation to eliminate malformed fi
 
 Provide standard inputs and multi-file processing efficiency for accounting teams.
 
+*Design and plan:* [docs/superpowers/specs/2026-11-29-phase4-templates-batch-design.md](docs/superpowers/specs/2026-11-29-phase4-templates-batch-design.md), [docs/superpowers/plans/2026-11-29-phase4-templates-batch.md](docs/superpowers/plans/2026-11-29-phase4-templates-batch.md).
+
 - [ ] **Downloadable Official Excel Templates**
-  - [ ] Provide ready-to-use `.xlsx` templates for each supported form (1601-EQ, 2550M, 2550Q, 2307, SLSP, BOA).
-  - [ ] Embed Excel data validation (dropdowns for ATC codes, text format enforcement for TINs/Branches).
-  - [ ] Include clear sample rows, required header indicators, and instructions tab.
+  - [x] Ready-to-use `.xlsx` templates for every form the converter supports: 1600VT, 1601EQ, 1601FQ, 0619F, 2306, 2550M, 2550Q, SLS, SLP and the Books of Accounts (AT, CRB, DJ, CMJ, DMJ, GJ, GL, IJ, PJ, SJ). Built in the browser from the converter's own column definitions (`shared/templates.ts`); download from wizard step 1 once a form is selected, or from the Batch Conversion screen.
+  - [ ] Template for 2307 — *blocked:* no approved field mapping or converter support yet (AGENTS.md §4).
+  - [x] Excel data validation: ATC dropdown from the validator reference (hidden Lists sheet), TIN length 9 and branch length 3–4 with the Text cell format, tax rate 0–99.99, non-negative amounts, name lengths. Verified by opening every template in Microsoft Excel.
+  - [x] Sample rows (fictitious, on a separate Example sheet that is never converted), required headings marked `*`, and an Instructions sheet with per-column rules.
 - [x] **Selectable Source Mode** (wizard step 2)
   - [x] Excel data-only mode (existing header/alias matching).
   - [x] Excel BIR report-layout mode for formatted MAP / QAP / SAWT alphalists, with Grand Total reconciliation and agent pre-fill.
   - [ ] Confirm the rule for individual payee names printed in the combined "INDIVIDUAL (Last Name, First Name, Middle Name)" column (currently blocked, not split).
   - [ ] Obtain a QAP export whose headings line up with its data columns (the sample `QAP.xlsx` has 12 data columns under 9 headings and is refused).
-- [ ] **Batch Conversion Engine**
-  - [ ] Multi-file queue for batch processing across different branches or reporting periods.
-  - [ ] Multi-sheet workbook processing (convert multiple periods or schedules from a single workbook).
-  - [ ] Batch conversion dashboard displaying per-file conversion status, row counts, and specific error reports.
+- [x] **Batch Conversion Engine** (`shared/batch.ts`, `client/batch-client.ts`)
+  - [x] Multi-file queue. *Decision (29 November 2026):* one batch has one return period and one withholding agent. Each row has its own form, so the files in a batch differ by form or schedule, not by branch or period.
+  - [x] Multi-sheet workbook processing: every worksheet is a row; template guide sheets are listed as skipped, never dropped.
+  - [x] Batch dashboard: per-row status (Ready, Errors, Skipped, Converted), source rows → DAT detail records, error list, DAT filename and Doc Control No. Rows that would produce the same DAT file, ambiguous headings and record-count mismatches block conversion. Every DAT file is released only after its history record is saved (Phase 8.1).
 
 ---
 

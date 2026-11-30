@@ -7,6 +7,10 @@ export type AgentInfo = {
   lastName?: string;
   firstName?: string;
   middleName?: string;
+  /** SLSP header only: trade name and the two address lines (optional). */
+  tradeName?: string;
+  address1?: string;
+  address2?: string;
 };
 
 export type Cell = string | number | boolean | Date | null | undefined;
@@ -44,6 +48,8 @@ export type BuildDatResult = {
   totalVat?: string;
   totalWithholding?: string;
   totalNet?: string;
+  /** Cautions to show with the generated file, e.g. an unverified DAT layout. */
+  notices?: string[];
 };
 
 /** Shape of an entry in the REPORTS table (alphalist/form report types). */
@@ -57,4 +63,6 @@ export type ReportDefinition = {
   controlCode: string;
   schedule: string | null;
   isSawt?: boolean;
+  /** false while the layout awaits verification against a BIR reference DAT. */
+  layoutVerified?: boolean;
 };

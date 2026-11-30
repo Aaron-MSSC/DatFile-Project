@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx";
 import {
   LEDGER_COLUMNS,
+  SLSP_COLUMNS,
   VALID_ATC_CODES,
   buildDat,
   findColumns,
@@ -17,10 +18,11 @@ import {
   templateColumns,
   templateFilename
 } from "../shared/templates.ts";
+import { buildWorksheet, isWorksheetForm } from "../shared/final-tax.ts";
 import type { Cell } from "../shared/types.ts";
 
 const AGENT = { tin: "111222333", branch: "0000", rdo: "050", name: "SAMPLE AGENT CORP" };
-const ALPHALIST = ["1600VT", "1601EQ", "2550M", "2550Q"];
+const ALPHALIST = ["1600VT", "1601EQ", "1601FQ", "0619F", "2306", "2550M", "2550Q"];
 
 function sheetXml(bytes: Uint8Array, part: string): string {
   const cfb = XLSX.CFB.read(bytes, { type: "array" });
@@ -33,7 +35,7 @@ test("every template heading resolves to its own field and no other", () => {
   for (const type of TEMPLATE_REPORT_TYPES) {
     const columns = templateColumns(type);
     const headings = columns.map((column) => `${column.heading}${column.required ? " *" : ""}`);
-    const aliases = LEDGER_COLUMNS[type];
+    const aliases = LEDGER_COLUMNS[type] || SLSP_COLUMNS[type];
     if (aliases) {
       for (const [index, column] of columns.entries()) {
         const normalized = normalizeHeader(headings[index]);
@@ -74,7 +76,8 @@ test("example rows convert without errors for every form", () => {
     const workbook = XLSX.read(buildTemplate(XLSX, type), { type: "array", cellDates: true });
     const matrix = XLSX.utils.sheet_to_json<Cell[]>(workbook.Sheets.Example!, { header: 1, raw: true, defval: "" });
     const [headers, ...rows] = matrix;
-    const result = buildDat({
+    const build = isWorksheetForm(type) ? (input: Parameters<typeof buildDat>[0]) => buildWorksheet(null, input) : buildDat;
+    const result = build({
       headers: headers!.map(String),
       rows,
       rowNumbers: rows.map((_, index) => index + 2),

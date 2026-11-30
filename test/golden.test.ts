@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { buildDat, LEDGER_COLUMNS, REPORTS } from "../shared/converter.ts";
+import { buildDat, LEDGER_COLUMNS, REPORTS, SLSP_REPORTS } from "../shared/converter.ts";
 
 const fixtureDir = path.join(import.meta.dirname, "golden", "fixtures");
 const expectedDir = path.join(import.meta.dirname, "golden", "expected");
@@ -13,7 +13,7 @@ test("golden: every report type has a fixture", () => {
     .map((name) => path.basename(name, ".json"))
     .filter((name) => !name.endsWith("-blanks"))
     .sort();
-  const reportTypes = [...new Set([...Object.keys(REPORTS), ...Object.keys(LEDGER_COLUMNS)])].sort();
+  const reportTypes = [...new Set([...Object.keys(REPORTS), ...Object.keys(LEDGER_COLUMNS), ...Object.keys(SLSP_REPORTS)])].sort();
   assert.deepEqual(fixtureTypes, reportTypes);
 });
 

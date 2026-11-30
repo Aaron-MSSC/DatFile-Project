@@ -1,0 +1,64 @@
+{
+  "reportType": "SLS",
+  "period": "2024-01",
+  "agent": {
+    "tin": "123456789",
+    "branch": "0000",
+    "rdo": "143",
+    "name": "MSSC",
+    "tradeName": "TRADER",
+    "address1": "LOT 5 BLK 8 PRK 7 STA TERESA STREET BRGY",
+    "address2": "LUCENA CITY MANDALUYONG 46000"
+  },
+  "headers": [
+    "client_TIN",
+    "companyName",
+    "lastName",
+    "firstName",
+    "middleName",
+    "address1",
+    "address2",
+    "exempt",
+    "zeroRated",
+    "taxableNetofVat",
+    "vatRate",
+    "outputVat",
+    "totalSales",
+    "grossTaxable"
+  ],
+  "rows": [
+    [
+      "000122222",
+      "",
+      "KATINDIG",
+      "ANDRES",
+      "BONIFACIO",
+      "",
+      "",
+      0,
+      0,
+      107142.86,
+      12,
+      12857.14,
+      107142.86,
+      120000
+    ],
+    [
+      "321112233",
+      "",
+      "KATINDIG",
+      "ANDRES",
+      "BONIFACIO",
+      "",
+      "",
+      25100,
+      200,
+      365000,
+      12,
+      43800,
+      390300,
+      408800
+    ]
+  ],
+  "expectedFilename": "123456789S012024.DAT"
+}

@@ -39,6 +39,7 @@ import type { PublicUser } from "../server/auth.ts";
   // Cast: filter(Boolean) drops the null lookups, which TypeScript cannot infer.
   const allViews = [
     document.getElementById("converter-view"),
+    document.getElementById("batch-view"),
     document.getElementById("history-view"),
     document.getElementById("admin-view"),
     document.getElementById("audit-view"),
@@ -352,6 +353,7 @@ import type { PublicUser } from "../server/auth.ts";
     const isStandard = user.role === "standard" || (!isAdmin && !isAuditor);
 
     requireElement("#nav-btn-converter").classList.toggle("hidden", isAuditor);
+    requireElement("#nav-btn-batch").classList.toggle("hidden", isAuditor);
     requireElement("#nav-btn-history").classList.remove("hidden");
     requireElement("#nav-btn-admin").classList.toggle("hidden", !isAdmin);
     requireElement("#nav-btn-audit").classList.toggle("hidden", !isAdmin && !isAuditor);
