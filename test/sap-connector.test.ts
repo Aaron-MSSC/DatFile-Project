@@ -241,13 +241,13 @@ test("server routes require a signed-in operator and audit pulls without taxpaye
 
 // ---- journal pull (SJ/PJ) -----------------------------------------------------
 
-function journalFetch({ badListing = false, documents = [] as unknown[] } = {}) {
+function journalFetch({ badListing = false, wrongTaxCodeField = false, documents = [] as unknown[] } = {}) {
   const calls: string[] = [];
   const impl = (async (url: string) => {
     calls.push(url);
     if (url.startsWith("https://idp.example.test")) return json(200, { access_token: "token-1", expires_in: 3600 });
     const parsed = new URL(url);
-    if (parsed.pathname.endsWith("/journals/tax-codes")) return json(200, { companyDB: "TESTDB", taxCodes: [{ Code: "OVAT", Name: "Output VAT" }] });
+    if (parsed.pathname.endsWith("/journals/tax-codes")) return json(200, { companyDB: "TESTDB", ...(wrongTaxCodeField ? { taxCodes: [] } : { codes: [{ Code: "OVAT", Name: "Output VAT" }] }) });
     if (parsed.pathname.endsWith("/journals/branches")) return json(200, { companyDB: "TESTDB", branches: [{ BPLID: 2, BPLName: "Cebu", Disabled: "tNO" }] });
     if (parsed.pathname.endsWith("/journals/documents")) {
       const p = parsed.searchParams;
@@ -289,6 +289,11 @@ test("journal pull requests the month, branch and tax codes", async () => {
 
   const branches = await connector.listJournalBranches();
   assert.equal(branches.branches.length, 1);
+});
+
+test("journal pull rejects a tax-code list without a codes array", async () => {
+  const connector = createSapConnector(loadConnectorConfig(env), { fetchImpl: journalFetch({ wrongTaxCodeField: true }).impl });
+  await assert.rejects(connector.pullJournal({ reportType: "SJ", period: "2026-01" }), (error: ConnectorError) => error.kind === "response" && error.message === "The VAT group list has an unexpected format.");
 });
 
 test("journal pull rejects a malformed listing and a bad request", async () => {

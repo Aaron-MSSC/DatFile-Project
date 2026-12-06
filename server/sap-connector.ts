@@ -39,7 +39,7 @@ type PullPlanOk = Extract<ReturnType<typeof pullPlan>, { sources: string[] }>;
 // Parsed JSON from the integration service. Shapes are checked in
 // pullWithholding before use; leaf values stay unknown.
 type SapCodesResponse = { codes: unknown[]; companyDB?: string };
-type JournalTaxCodesResponse = { taxCodes: unknown[]; companyDB?: string };
+type JournalTaxCodesResponse = { codes: unknown[]; companyDB?: string };
 type JournalBranchesResponse = { branches: unknown[]; companyDB?: string };
 type SapListingResponse = {
   source: string;
@@ -378,7 +378,7 @@ function createSapConnector(config: ConnectorConfig, { fetchImpl = globalThis.fe
       ...plan.sources.map((source) => listJournalDocuments(source, plan.from, plan.to, plan.branch))
     ]);
 
-    if (!taxCodes || !Array.isArray(taxCodes.taxCodes)) {
+    if (!taxCodes || !Array.isArray(taxCodes.codes)) {
       throw new ConnectorError("response", "The VAT group list has an unexpected format.", 502);
     }
     listings.forEach((listing, index) => {
@@ -396,7 +396,7 @@ function createSapConnector(config: ConnectorConfig, { fetchImpl = globalThis.fe
       from: plan.from,
       to: plan.to,
       pulledAtUtc: new Date(now()).toISOString(),
-      taxCodes: taxCodes.taxCodes,
+      taxCodes: taxCodes.codes,
       listings: listings.map((listing) => ({
         source: listing.source,
         objectType: listing.objectType,
