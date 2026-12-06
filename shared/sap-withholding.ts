@@ -1,5 +1,6 @@
 import * as DatConverter from "./converter.ts";
 import type { BuildDatResult } from "./types.ts";
+import { BIR_ATC_REFERENCE } from "./atc-reference.ts";
 import { formatCents, lastDay, pad, text, toCents } from "./sap-common.ts";
 
 type PullReport = { direction: string; periodicity: string; sources: string[] };
@@ -146,19 +147,19 @@ type SapSource = {
       id: "SAPB1-WTAX-to-1601EQ",
       reportType: "1601EQ",
       status: "pending-approval",
-      reason: "Confirm that SAP WTCode -> OfficialCode is the BIR ATC, that invoice-category withholding on AP invoices/credit memos is the complete 1601-EQ population, and the source of individual payee names."
+      reason: "Confirm that SAP WTCode -> OfficialCode is the BIR ATC (a code without the leading W is written with it when the BIR reference lists the result), that invoice-category withholding on AP invoices/credit memos is the complete 1601-EQ population, and the source of individual payee names."
     },
     {
       id: "SAPB1-WTAX-to-2550M",
       reportType: "2550M",
       status: "pending-approval",
-      reason: "Confirm that withholding recorded on AR invoices/credit memos is the complete SAWT population and that customer WTCode -> OfficialCode is the BIR ATC."
+      reason: "Confirm that withholding recorded on AR invoices/credit memos is the complete SAWT population and that customer WTCode -> OfficialCode is the BIR ATC (a code without the leading W is written with it when the BIR reference lists the result)."
     },
     {
       id: "SAPB1-WTAX-to-2550Q",
       reportType: "2550Q",
       status: "pending-approval",
-      reason: "Confirm that withholding recorded on AR invoices/credit memos is the complete SAWT population and that customer WTCode -> OfficialCode is the BIR ATC."
+      reason: "Confirm that withholding recorded on AR invoices/credit memos is the complete SAWT population and that customer WTCode -> OfficialCode is the BIR ATC (a code without the leading W is written with it when the BIR reference lists the result)."
     }
   ];
 
@@ -215,6 +216,22 @@ type SapSource = {
     return `${label} ${docNum ?? "?"} (DocEntry ${identity.docEntry})`;
   }
 
+  const BIR_ATC_CODES = new Set(BIR_ATC_REFERENCE.map((entry) => entry.code));
+
+  /**
+   * The BIR ATC for an SAP withholding code's Official Code (OWHT.OffclCode).
+   * The Official Code is used as it stands when it is a BIR ATC. SAP databases that store it
+   * without the leading "W" ("C160" for ATC "WC160"; checked on a real database, where all 53
+   * codes did) get the "W" added, but only when the result is in the BIR reference list.
+   * Anything else is returned unchanged, so buildDat reports it as an unknown ATC.
+   */
+  function resolveAtc(officialCode: string): { atc: string; derived: boolean } {
+    const code = officialCode.trim().toUpperCase();
+    if (!code || BIR_ATC_CODES.has(code)) return { atc: code, derived: false };
+    const prefixed = `W${code}`;
+    return BIR_ATC_CODES.has(prefixed) ? { atc: prefixed, derived: true } : { atc: code, derived: false };
+  }
+
   function codeIndex(codes: SapCode[] | undefined): Map<string, SapCode> {
     const index = new Map<string, SapCode>();
     for (const code of Array.isArray(codes) ? codes : []) {
@@ -238,6 +255,7 @@ type SapSource = {
     const errors: string[] = [];
     const warnings: string[] = [];
     const notes: string[] = [];
+    const derivedAtcs = new Map<string, string>();
     const excludedKeys = new Set(excluded);
     const documents: SapDocumentSummary[] = [];
     const result = (extra: Partial<SapSource> = {}): SapSource => ({
@@ -337,7 +355,10 @@ type SapSource = {
           const at = `withholding line ${line?.LineNum ?? lineIndex}`;
           const wtCode = text(line?.WTCode);
           const code = codes.get(wtCode);
-          const atc = text(code?.OfficialCode).toUpperCase();
+          const official = text(code?.OfficialCode).toUpperCase();
+          const resolved = resolveAtc(official);
+          const atc = resolved.atc;
+          if (resolved.derived) derivedAtcs.set(official, atc);
           const category = text(line?.Category);
           const income = toCents(line?.TaxableAmount);
           const withheld = toCents(line?.WTAmount);
@@ -499,6 +520,10 @@ type SapSource = {
       errors.push(`Internal reconciliation failed: withholding lines total ${reconciliation.totalIncome} / ${reconciliation.totalWithheld} but detail rows total ${reconciliation.rowIncome} / ${reconciliation.rowWithheld}.`);
     }
 
+    if (derivedAtcs.size) {
+      const pairs = [...derivedAtcs].map(([official, atc]) => `${official} \u2192 ${atc}`).join(", ");
+      notes.push(`SAP Official Codes were written as BIR ATCs by adding the "W" the BIR reference lists (${pairs}). Confirm this with the accountant, or correct the Official Code in SAP.`);
+    }
     notes.push(`Rows are consolidated per payee TIN, branch, ATC and rate for ${plan.from}..${plan.to}; credit memos are subtracted. Row numbers refer to these consolidated rows.`);
     notes.push("Business partner names come from SAP CardName and are written as registered names. Individual payees need separate Last, First and Middle names, which standard SAP B1 does not provide.");
     notes.push("Amounts are SAP local-currency values (TaxableAmount, WTAmount). Confirm that the company's local currency is PHP.");
@@ -545,6 +570,7 @@ export {
   findProfile,
   pullPlan,
   reconcileDat,
+  resolveAtc,
   toSource
 };
 export type { PullPlanOk };

@@ -6,6 +6,7 @@ import {
   documentKey,
   pullPlan,
   reconcileDat,
+  resolveAtc,
   toSource
 } from "../shared/sap-withholding.ts";
 import type { PullPlanOk } from "../shared/sap-withholding.ts";
@@ -227,6 +228,42 @@ test("different names for one TIN, a mismatched report and an incomplete pull ar
   const incomplete = pull({ invoices: [doc("PurchaseInvoice")] });
   incomplete.listings.pop();
   assert.match(toSource(incomplete, { reportType: "1601EQ", profiles: approved }).errors.join("\n"), /did not include purchase-credit-memos/);
+});
+
+// Seen on a real SAP database: every OWHT.OffclCode omits the "W" that the BIR ATC carries
+// (OffclCode "C160" for ATC "WC160"), so none of them is a BIR ATC as it stands.
+test("resolveAtc keeps a valid ATC, adds the W the BIR reference lists, and leaves anything else alone", () => {
+  assert.deepEqual(resolveAtc("WC160"), { atc: "WC160", derived: false });
+  assert.deepEqual(resolveAtc("C160"), { atc: "WC160", derived: true });
+  assert.deepEqual(resolveAtc("i158"), { atc: "WI158", derived: true });
+  assert.deepEqual(resolveAtc("ZZ999"), { atc: "ZZ999", derived: false });
+  assert.deepEqual(resolveAtc(""), { atc: "", derived: false });
+});
+
+test("an SAP Official Code without the W prefix is written as the BIR ATC and noted", () => {
+  const sapCodes = [{ WTCode: "V009", WTName: "WC160 - 2% services", OfficialCode: "C160", Category: "wtcc_Invoice" }];
+  const invoice = doc("PurchaseInvoice", { WTAmount: 20 }, [{ LineNum: 0, WTCode: "V009", Rate: 2, TaxableAmount: 1000, WTAmount: 20, Category: "wtcc_Invoice" }]);
+  const adapted = toSource({ ...pull({ invoices: [invoice] }), codes: sapCodes }, { reportType: "1601EQ", profiles: approved });
+
+  assert.deepEqual(adapted.errors, []);
+  assert.ok(adapted.rows[0]?.includes("WC160"), "the ATC column holds WC160");
+  assert.ok(!adapted.rows[0]?.includes("C160"), "the unprefixed SAP code is not written");
+  assert.ok(adapted.notes.some((note) => /C160/.test(note) && /WC160/.test(note)), "the derivation is shown to the operator");
+
+  const dat = buildDat({ headers: adapted.headers, rows: adapted.rows, rowNumbers: adapted.rowNumbers, reportType: "1601EQ", period: "2026-03", agent });
+  assert.deepEqual(dat.errors, []);
+  assert.match(dat.text, /,WC160,/);
+});
+
+test("an SAP Official Code that is no BIR ATC with or without the W is not changed", () => {
+  const sapCodes = [{ WTCode: "V999", WTName: "Unknown", OfficialCode: "ZZ999", Category: "wtcc_Invoice" }];
+  const invoice = doc("PurchaseInvoice", { WTAmount: 20 }, [{ LineNum: 0, WTCode: "V999", Rate: 2, TaxableAmount: 1000, WTAmount: 20, Category: "wtcc_Invoice" }]);
+  const adapted = toSource({ ...pull({ invoices: [invoice] }), codes: sapCodes }, { reportType: "1601EQ", profiles: approved });
+
+  assert.ok(adapted.rows[0]?.includes("ZZ999"));
+  assert.ok(!adapted.notes.some((note) => /ZZ999/.test(note)), "no derivation note for an unchanged code");
+  const dat = buildDat({ headers: adapted.headers, rows: adapted.rows, rowNumbers: adapted.rowNumbers, reportType: "1601EQ", period: "2026-03", agent });
+  assert.match(dat.errors.join("\n"), /ATC ZZ999 is not present/);
 });
 
 test("warns, without changing SAP amounts, when withheld differs from taxable × rate", () => {
