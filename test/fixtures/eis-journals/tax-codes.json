@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "companyDB": "TEST_COMPANY",
+  "extractedAtUtc": "\u003Ctime\u003E",
+  "codes": [
+    {
+      "Code": "OVAT",
+      "Name": "Output VAT 12%",
+      "Category": "bovcOutputTax",
+      "Inactive": "tNO",
+      "Rate": 12.0
+    },
+    {
+      "Code": "OVATE",
+      "Name": "Output VAT exempt",
+      "Category": "bovcOutputTax",
+      "Inactive": "tNO",
+      "Rate": 0.0
+    }
+  ]
+}
