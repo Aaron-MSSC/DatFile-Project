@@ -238,3 +238,120 @@ test("server routes require a signed-in operator and audit pulls without taxpaye
   const persisted = await fs.readFile(path.join(directory, "audit.json"), "utf8");
   assert.doesNotMatch(persisted, /SECRET SUPPLIER NAME|555-666-777|test-secret-value/);
 });
+
+// ---- journal pull (SJ/PJ) -----------------------------------------------------
+
+function journalFetch({ badListing = false, documents = [] as unknown[] } = {}) {
+  const calls: string[] = [];
+  const impl = (async (url: string) => {
+    calls.push(url);
+    if (url.startsWith("https://idp.example.test")) return json(200, { access_token: "token-1", expires_in: 3600 });
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/journals/tax-codes")) return json(200, { companyDB: "TESTDB", taxCodes: [{ Code: "OVAT", Name: "Output VAT" }] });
+    if (parsed.pathname.endsWith("/journals/branches")) return json(200, { companyDB: "TESTDB", branches: [{ BPLID: 2, BPLName: "Cebu", Disabled: "tNO" }] });
+    if (parsed.pathname.endsWith("/journals/documents")) {
+      const p = parsed.searchParams;
+      return json(200, {
+        companyDB: "TESTDB",
+        source: badListing ? "other" : p.get("source"),
+        objectType: "Invoice",
+        direction: "sales",
+        from: p.get("from"),
+        to: p.get("to"),
+        scannedCount: documents.length,
+        documentCount: documents.length,
+        documents
+      });
+    }
+    return json(404, {});
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}
+
+test("journal pull requests the month, branch and tax codes", async () => {
+  const fake = journalFetch();
+  const connector = createSapConnector(loadConnectorConfig(env), { fetchImpl: fake.impl });
+
+  const pull = await connector.pullJournal({ reportType: "SJ", period: "2026-01", sapBranch: 2 });
+
+  assert.equal(pull.kind, "journal");
+  assert.equal(pull.from, "2026-01-01");
+  assert.equal(pull.to, "2026-01-31");
+  assert.equal(pull.branch, 2);
+  assert.equal(pull.connection.companyDB, "TESTDB");
+  assert.deepEqual(pull.listings.map((item) => item.source), ["sales-invoices"]);
+  assert.equal(pull.taxCodes.length, 1);
+  assert.ok(fake.calls.includes("https://bir-api.example.test/api/v2/journals/documents?source=sales-invoices&from=2026-01-01&to=2026-01-31&branch=2"));
+  assert.ok(fake.calls.includes("https://bir-api.example.test/api/v2/journals/tax-codes"));
+
+  await connector.pullJournal({ reportType: "PJ", period: "2026-01" });
+  assert.ok(fake.calls.includes("https://bir-api.example.test/api/v2/journals/documents?source=purchase-invoices&from=2026-01-01&to=2026-01-31"), "no branch filter when none is chosen");
+
+  const branches = await connector.listJournalBranches();
+  assert.equal(branches.branches.length, 1);
+});
+
+test("journal pull rejects a malformed listing and a bad request", async () => {
+  const connector = createSapConnector(loadConnectorConfig(env), { fetchImpl: journalFetch({ badListing: true }).impl });
+  await assert.rejects(connector.pullJournal({ reportType: "SJ", period: "2026-01" }), (error: ConnectorError) => error.kind === "response" && /sales-invoices listing/.test(error.message));
+  const ok = createSapConnector(loadConnectorConfig(env), { fetchImpl: journalFetch().impl });
+  await assert.rejects(ok.pullJournal({ reportType: "SJ", period: "2026-13" }), (error: ConnectorError) => error.kind === "request" && error.statusCode === 400);
+});
+
+test("server routes SJ pulls to the journal connector and lists branches for signed-in users only", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dat-sap-j-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = createAuthStore(path.join(directory, "users.json"));
+  const audit = createAuditStore(path.join(directory, "audit.json"));
+  await store.initialize();
+  await audit.initialize();
+
+  const secretInvoice = {
+    sourceIdentity: { objectType: "Invoice", docEntry: 7, docNum: 70 },
+    sourceHash: "c".repeat(64),
+    document: { CardName: "SECRET CUSTOMER NAME", FederalTaxID: "555-666-777-0000", DocumentLines: [] }
+  };
+  const fake = journalFetch({ documents: [secretInvoice] });
+  const config = loadConnectorConfig(env);
+  const server = createServer(store, audit, { config, connector: createSapConnector(config, { fetchImpl: fake.impl }) });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  assert.equal((await fetch(`${base}/api/connectors/sap/branches`)).status, 401);
+
+  const register = await fetch(`${base}/api/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Operator", email: "operator@example.test", password: "Str0ng!Passw0rd" })
+  });
+  const cookie = register.headers.get("set-cookie")!.split(";")[0]!;
+
+  const branches = await (await fetch(`${base}/api/connectors/sap/branches`, { headers: { Cookie: cookie } })).json();
+  assert.equal(branches.branches[0].BPLID, 2);
+
+  const pullResponse = await fetch(`${base}/api/connectors/sap/pull`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ reportType: "SJ", period: "2026-01", sapBranch: 2 })
+  });
+  assert.equal(pullResponse.status, 200);
+  const pull = await pullResponse.json();
+  assert.equal(pull.kind, "journal");
+  assert.equal(pull.listings[0].documents.length, 1);
+
+  const bad = await fetch(`${base}/api/connectors/sap/pull`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ reportType: "SJ", period: "2026-01", sapBranch: "abc" })
+  });
+  assert.equal(bad.status, 400);
+
+  const entries = audit.getLogs({ limit: 10 }).filter((entry) => entry.action === "SAP_PULL");
+  const success = entries.find((entry) => entry.status === "SUCCESS")!;
+  assert.equal(success.reportType, "SJ");
+  assert.deepEqual(success.recordCounts, { totalRows: 1, validRecords: 1, errorCount: 0 });
+  assert.match(success.details!, /period=2026-01; range=2026-01-01\.\.2026-01-31; sapBranch=2/);
+  const persisted = await fs.readFile(path.join(directory, "audit.json"), "utf8");
+  assert.doesNotMatch(persisted, /SECRET CUSTOMER NAME|555-666-777|test-secret-value/);
+});

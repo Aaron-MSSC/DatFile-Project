@@ -2,6 +2,7 @@ import { DatAuth } from "./auth-client.ts";
 import { laterElement, presentElement, requireElement } from "./dom.ts";
 import * as DatConverter from "../shared/converter.ts";
 import * as DatSapWithholding from "../shared/sap-withholding.ts";
+import * as DatSapJournals from "../shared/sap-journals.ts";
 import * as DatBatch from "../shared/batch.ts";
 import * as DatFinalTax from "../shared/final-tax.ts";
 import { downloadTemplate, hasTemplate } from "./template-download.ts";
@@ -9,6 +10,7 @@ import { parseControlTotals, postConversion, sha256Hex } from "./conversion-api.
 import * as DatUiHelpers from "../shared/ui-helpers.ts";
 import * as Autofill from "../shared/agent-autofill.ts";
 import type { PullPlanOk } from "../shared/sap-withholding.ts";
+import type { JournalPullPlanOk } from "../shared/sap-journals.ts";
 import type { BuildDatResult, Cell } from "../shared/types.ts";
 import type { PresentedRecord } from "../server/history.ts";
 import type { Range, WorkBook } from "xlsx";
@@ -17,15 +19,17 @@ import type { Range, WorkBook } from "xlsx";
 type AutofillState = ReturnType<typeof Autofill.createState>;
 type SavedEntity = ReturnType<typeof Autofill.toAgent>;
 type FieldKey = (typeof Autofill.FIELD_KEYS)[number];
-type SapSource = ReturnType<typeof DatSapWithholding.toSource>;
+type WithholdingSapSource = ReturnType<typeof DatSapWithholding.toSource>;
+type JournalSapSource = ReturnType<typeof DatSapJournals.toSource>;
+type SapSource = WithholdingSapSource | JournalSapSource;
 type ReportLayout = ReturnType<typeof DatConverter.extractReportLayout>;
 type ParsedErrors = ReturnType<typeof DatUiHelpers.parseConverterErrors>;
 // POST /api/connectors/sap/pull response: the SAP payload plus its period and connection.
-type SapPullResponse = NonNullable<Parameters<typeof DatSapWithholding.toSource>[0]> & {
-  connection: { name: string };
-  from: string;
-  to: string;
-};
+type SapPullMeta = { connection: { name: string; companyDB?: string }; from: string; to: string };
+type WithholdingPullResponse = NonNullable<Parameters<typeof DatSapWithholding.toSource>[0]> & SapPullMeta & { kind?: "withholding" };
+type JournalPullResponse = DatSapJournals.JournalPull & SapPullMeta;
+type SapPullResponse = WithholdingPullResponse | JournalPullResponse;
+type SapBranch = { BPLID?: unknown; BPLName?: unknown; Disabled?: unknown };
 type SourceModeInfo = { accept: string; hint: string; drop: string; empty: string };
 
 // The worksheet, layout or SAP data currently loaded, in buildDat's input shape.
@@ -123,6 +127,8 @@ const XLSX = globalThis.XLSX;
   const sapStatus = laterElement("#sap-connection-status");
   const sapPeriod = document.querySelector<HTMLInputElement>("#sap-pull-period");
   const sapPullButton = requireElement<HTMLButtonElement>("#sap-pull-button");
+  const sapBranchField = laterElement("#sap-pull-branch-field");
+  const sapBranchSelect = requireElement<HTMLSelectElement>("#sap-pull-branch");
   const sapDocuments = laterElement("#sap-documents");
   const sapDocumentsSummary = laterElement("#sap-documents-summary");
   const sapDocumentsTable = requireElement<HTMLTableElement>("#sap-documents-table");
@@ -164,6 +170,7 @@ const XLSX = globalThis.XLSX;
   let sapPull: SapPullResponse | null = null;
   let sapConnection: { configured: boolean; connectionName?: string; problems?: string[] } | null = null;
   const sapExcluded = new Set<string>();
+  let sapBranchesLoaded = false;
   let agentState: AutofillState = Autofill.createState();
   let savedEntities: SavedEntity[] = [];
   let entitiesStatus = "idle"; // idle | loading | ready | unavailable
@@ -190,7 +197,7 @@ const XLSX = globalThis.XLSX;
     },
     "sap-pull": {
       accept: "",
-      hint: "Pull AP or AR invoices and credit memos with withholding tax from <strong>SAP Business One</strong> through the BIR API Integration service. The pull only starts when you select it.",
+      hint: "Pull AP or AR invoices and credit memos with withholding tax (1601-EQ, 2550M/Q), or the invoices of one month and branch for the Sales and Purchase Journals (SJ, PJ), from <strong>SAP Business One</strong> through the BIR API Integration service. The pull only starts when you select it.",
       drop: "",
       empty: "No SAP documents pulled"
     }
@@ -233,7 +240,7 @@ const XLSX = globalThis.XLSX;
 
   form.addEventListener("input", (event) => {
     // Cast: input events here come from the form's input and select controls.
-    if (event.target === sapPeriod) {
+    if (event.target === sapPeriod || event.target === sapBranchSelect) {
       updateSapPullButton();
       return;
     }
@@ -332,7 +339,7 @@ const XLSX = globalThis.XLSX;
       }
     } else if ((event.target as HTMLInputElement).matches('input[name="source-mode"]')) {
       setSourceMode((event.target as HTMLInputElement).value);
-    } else if (event.target === sapPeriod || (event.target as HTMLInputElement).dataset.documentKey) {
+    } else if (event.target === sapPeriod || event.target === sapBranchSelect || (event.target as HTMLInputElement).dataset.documentKey) {
       return;
     } else {
       handleFormChange();
@@ -638,10 +645,9 @@ const XLSX = globalThis.XLSX;
   function getWorksheetSource(): WorksheetSource | null {
     if (sourceMode === "sap-pull") {
       if (!sapPull) return null;
-      const adapted = DatSapWithholding.toSource(sapPull, {
-        reportType: reportType.value,
-        excluded: sapExcluded
-      });
+      const adapted: SapSource = sapPull.kind === "journal"
+        ? DatSapJournals.toSource(sapPull, { reportType: reportType.value, excluded: sapExcluded })
+        : DatSapWithholding.toSource(sapPull, { reportType: reportType.value, excluded: sapExcluded });
       renderSapDocuments(adapted);
       return {
         headers: adapted.headers,
@@ -727,12 +733,9 @@ const XLSX = globalThis.XLSX;
     const suggestions = DatConverter.getColumnSuggestions(source.headers, reportType.value);
     const blocking = source.blockingErrors || [];
     const advisories = [...(source.warnings || []), ...(source.notes || [])];
-    const sapReconciliation = source.sapAdapted && source.sapAdapted.reconciliation;
     const reconciliationText = source.reconciliation && source.reconciliation.matches
       ? ` Grand Total reconciled: income ${source.reconciliation.reportIncome}, tax withheld ${source.reconciliation.reportWithheld}.`
-      : sapReconciliation && sapReconciliation.matches
-        ? ` ${sapReconciliation.includedDocuments} SAP document(s), ${sapReconciliation.withholdingLines} withholding line(s) consolidated into ${sapReconciliation.detailRows} row(s): income ${sapReconciliation.totalIncome}, tax withheld ${sapReconciliation.totalWithheld}.`
-        : "";
+      : source.sapAdapted ? describeSapReconciliation(source.sapAdapted, true) : "";
 
     columnStatus().classList.toggle("is-error", missing.length > 0 || blocking.length > 0);
     if (blocking.length) {
@@ -829,7 +832,7 @@ const XLSX = globalThis.XLSX;
     }
 
     if (source.sapAdapted) {
-      const problems = DatSapWithholding.reconcileDat(source.sapAdapted, result);
+      const problems = reconcileSap(source.sapAdapted, result);
       if (problems.length) {
         showError(`The DAT file was not created because it does not reconcile with the SAP documents:\n${problems.join("\n")}`);
         recordAttempt("BLOCKED", "RECONCILIATION_MISMATCH", {
@@ -1186,11 +1189,58 @@ const XLSX = globalThis.XLSX;
   }
 
   function updateSapPullButton() {
-    const supported = Boolean(DatSapWithholding.PULL_REPORTS[reportType.value]);
-    sapPullButton.disabled = !(sapConnection && sapConnection.configured && presentElement(sapPeriod, "#sap-pull-period").value && supported);
+    const journal = DatSapJournals.isJournalReport(reportType.value);
+    const supported = journal || Boolean(DatSapWithholding.PULL_REPORTS[reportType.value]);
+    sapBranchField().classList.toggle("hidden", !journal);
+    const branchChosen = !journal || sapBranchSelect.value !== "choose";
+    sapPullButton.disabled = !(sapConnection && sapConnection.configured && presentElement(sapPeriod, "#sap-pull-period").value && supported && branchChosen);
+    if (journal && sapConnection && sapConnection.configured) loadSapBranches();
     if (sapConnection && sapConnection.configured && reportType.value && !supported) {
-      sapStatus().textContent = `SAP pulls are available for ${Object.keys(DatSapWithholding.PULL_REPORTS).join(", ")} only. Choose another source mode for ${reportType.value}.`;
+      const available = [...Object.keys(DatSapWithholding.PULL_REPORTS), ...Object.keys(DatSapJournals.JOURNAL_PULL_REPORTS)];
+      sapStatus().textContent = `SAP pulls are available for ${available.join(", ")} only. Choose another source mode for ${reportType.value}.`;
     }
+  }
+
+  // Lists the SAP branches once, for the SJ/PJ branch picker.
+  async function loadSapBranches() {
+    if (sapBranchesLoaded) return;
+    sapBranchesLoaded = true;
+    try {
+      const response = await fetch("/api/connectors/sap/branches", { headers: { Accept: "application/json" } });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body || !Array.isArray(body.branches)) {
+        sapBranchesLoaded = false;
+        sapStatus().textContent = (body && body.error) || "Could not load the SAP branches.";
+        return;
+      }
+      const options = [new Option("Choose a SAP branch\u2026", "choose")];
+      for (const branch of body.branches as SapBranch[]) {
+        if (String(branch.Disabled ?? "") === "tYES") continue;
+        options.push(new Option(`${branch.BPLName ?? "Branch"} (${branch.BPLID})`, String(branch.BPLID)));
+      }
+      options.push(new Option("No branches (single-branch company)", ""));
+      sapBranchSelect.replaceChildren(...options);
+      updateSapPullButton();
+    } catch {
+      sapBranchesLoaded = false;
+      sapStatus().textContent = "Could not load the SAP branches.";
+    }
+  }
+
+  // Source-to-DAT reconciliation for either kind of SAP pull.
+  function reconcileSap(adapted: SapSource, result: BuildDatResult): string[] {
+    return "branchCode" in adapted
+      ? DatSapJournals.reconcileDat(adapted, result, agentInputs.branch.value.trim())
+      : DatSapWithholding.reconcileDat(adapted, result);
+  }
+
+  function describeSapReconciliation(adapted: SapSource, withTotals: boolean): string {
+    const rec = adapted.reconciliation;
+    if (!rec || !rec.matches) return "";
+    if ("totals" in rec) {
+      return ` ${rec.includedDocuments} SAP invoice(s) written as ${rec.detailRows} row(s)${withTotals ? `: gross ${rec.totals.gross}, VAT ${rec.totals.vat}, net ${rec.totals.net}` : ""}.`;
+    }
+    return ` ${rec.includedDocuments} SAP document(s), ${rec.withholdingLines} withholding line(s) consolidated into ${rec.detailRows} row(s)${withTotals ? `: income ${rec.totalIncome}, tax withheld ${rec.totalWithheld}` : ""}.`;
   }
 
   async function pullFromSap() {
@@ -1199,19 +1249,24 @@ const XLSX = globalThis.XLSX;
     updateReadyState();
     sapPullButton.disabled = true;
     const period = presentElement(sapPeriod, "#sap-pull-period").value;
-    const plan = DatSapWithholding.pullPlan(reportType.value, period);
+    const journal = DatSapJournals.isJournalReport(reportType.value);
+    // "" is a company without SAP branches; "choose" never reaches here (button disabled).
+    const sapBranch = journal && sapBranchSelect.value !== "" ? Number(sapBranchSelect.value) : null;
+    const plan = journal
+      ? DatSapJournals.journalPullPlan(reportType.value, period, sapBranch)
+      : DatSapWithholding.pullPlan(reportType.value, period);
     if (plan.errors.length) {
       showError(plan.errors.join("\n"));
       updateSapPullButton();
       return;
     }
     // Casts: a plan without errors is the full PullPlanOk.
-    fileStatus().textContent = `Pulling ${reportType.value} documents for ${(plan as PullPlanOk).from} to ${(plan as PullPlanOk).to}\u2026`;
+    fileStatus().textContent = `Pulling ${reportType.value} documents for ${(plan as PullPlanOk | JournalPullPlanOk).from} to ${(plan as PullPlanOk | JournalPullPlanOk).to}\u2026`;
     try {
       const response = await fetch("/api/connectors/sap/pull", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ reportType: reportType.value, period })
+        body: JSON.stringify(journal ? { reportType: reportType.value, period, sapBranch } : { reportType: reportType.value, period })
       });
       const body = await response.json().catch(() => null);
       if (!response.ok || !body) {
@@ -1222,7 +1277,7 @@ const XLSX = globalThis.XLSX;
       sapPull = body;
       selectedFile = { name: `${body.connection.name} pull` };
       const documentCount = body.listings.reduce((sum: number, listing: { documents: unknown[] }) => sum + listing.documents.length, 0);
-      fileStatus().textContent = `${body.connection.name} \u00b7 ${body.from} to ${body.to} \u00b7 ${documentCount} document(s) with withholding tax`;
+      fileStatus().textContent = `${body.connection.name} \u00b7 ${body.from} to ${body.to} \u00b7 ${documentCount} ${journal ? "invoice(s)" : "document(s) with withholding tax"}`;
       if (periodInput.value !== period) {
         periodInput.value = period;
       }
@@ -1244,7 +1299,8 @@ const XLSX = globalThis.XLSX;
 
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    for (const label of ["Include", "Document", "Date", "Business partner", "TIN", "Withheld", "Issues"]) {
+    const journalPull = sapPull?.kind === "journal";
+    for (const label of ["Include", "Document", "Date", "Business partner", "TIN", journalPull ? "Net" : "Withheld", "Issues"]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -1264,7 +1320,7 @@ const XLSX = globalThis.XLSX;
       checkbox.setAttribute("aria-label", `Include ${item.label}`);
       includeCell.append(checkbox);
       row.append(includeCell);
-      for (const value of [item.label, item.docDate, item.cardName, item.tin, item.withheld]) {
+      for (const value of [item.label, item.docDate, item.cardName, item.tin, "net" in item ? item.net : item.withheld]) {
         const cell = document.createElement("td");
         cell.textContent = value || "";
         row.append(cell);
@@ -1311,7 +1367,7 @@ const XLSX = globalThis.XLSX;
       if (!errors.includes(error)) errors.push(error);
     }
     if (!errors.length && source.sapAdapted) {
-      for (const problem of DatSapWithholding.reconcileDat(source.sapAdapted, result)) {
+      for (const problem of reconcileSap(source.sapAdapted, result)) {
         errors.push(`SAP reconciliation: ${problem}`);
       }
     }
@@ -1593,9 +1649,9 @@ const XLSX = globalThis.XLSX;
     if (source!.reconciliation && source!.reconciliation.matches) {
       parts.push(`Grand Total reconciled: income ${source!.reconciliation.reportIncome}, tax withheld ${source!.reconciliation.reportWithheld}.`);
     }
-    const sap = source!.sapAdapted && source!.sapAdapted.reconciliation;
-    if (sap && sap.matches) {
-      parts.push(`${sap.includedDocuments} SAP document(s), ${sap.withholdingLines} withholding line(s) consolidated into ${sap.detailRows} row(s).`);
+    if (source!.sapAdapted) {
+      const sapText = describeSapReconciliation(source!.sapAdapted, false);
+      if (sapText) parts.push(sapText.trim());
     }
     return parts.join(" ");
   }
