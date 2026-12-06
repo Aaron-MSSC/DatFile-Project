@@ -68,7 +68,7 @@ Step 2 of the wizard lets the operator choose how the source data is supplied. A
 | --- | --- | --- | --- |
 | **Excel · Data only** (default) | `.xlsx` | All | One header row, then data rows. Columns are matched by heading name and aliases. |
 | **Excel · BIR report layout** | `.xlsx` | MAP (1600VT), QAP (1601EQ), SAWT (2550M/2550Q) | Formatted alphalist with title rows, numbered column headings, Grand Total and footer. |
-| **Data pull · SAP Business One** | none (server pull) | 1601EQ, 2550M, 2550Q, once the SAP mapping profile is approved | Operator-initiated pull through the BIR API Integration service (`SAPB1-EIS-API`). |
+| **Data pull · SAP Business One** | none (server pull) | 1601EQ, 2550M, 2550Q, SJ, PJ, once the SAP mapping profile is approved | Operator-initiated pull through the BIR API Integration service (`SAPB1-EIS-API`). |
 
 ### Excel workbook requirements (data-only mode)
 
@@ -165,6 +165,17 @@ Workflow: choose the report (step 1), choose **Data pull · SAP Business One** a
 Groups that net to zero are listed in the notes and not written. After `buildDat`, the DAT detail count and control totals are reconciled against the SAP lines; on a mismatch, no file is downloaded.
 
 **All shipped SAP mapping profiles are `pending-approval`**, so documents can be pulled, reviewed and previewed, but conversion is refused until the mapping is confirmed (see `MAPPING_PROFILES` in `shared/sap-withholding.ts`).
+
+#### Sales and Purchase Journals (SJ, PJ)
+
+Books of Accounts are pulled per **month and SAP branch**. Choosing SJ or PJ shows a **SAP branch** picker (from `GET /api/connectors/sap/branches`, which proxies `GET /api/v2/journals/branches`). The server then calls:
+
+- `GET /api/v2/journals/documents?source=sales-invoices|purchase-invoices&from=…&to=…[&branch=…]` for every AR or AP invoice of the month, cancelled ones included;
+- `GET /api/v2/journals/tax-codes` for the SAP VAT group names shown next to unapproved codes.
+
+`shared/sap-journals.ts` (`DatSapJournals`) writes **one SJ/PJ row per invoice**. The VAT split (vatable / exempt / zero-rated) comes only from the profile's approved `taxCodes` list, and the BIR branch code only from its approved `branches` map; nothing is inferred. Each included invoice that is cancelled, outside the month, from another branch, without a valid TIN or partner name, with a missing or unapproved VAT group, with a drawn down payment, or whose lines, discount, VAT and rounding do not add up to `DocTotal + WTAmount`, blocks conversion and is named in the review list. A profile approved for one `companyDB` refuses a pull from another. After `buildDat`, the DAT detail count, the seven control totals (gross, vatable, exempt, zero-rated, discount, VAT, net) and the step-3 branch code are reconciled against the invoices; on a mismatch no file is offered.
+
+Credit memos belong to CMJ/DMJ and are not pulled. The AT, CRB, DJ, CMJ, DMJ, GJ, GL and IJ books have no SAP feed yet. The `SAPB1-JRNL-to-SJ` and `-PJ` profiles are `pending-approval` with empty tax-code and branch lists (see `JOURNAL_MAPPING_PROFILES`). The integration-service endpoints above are specified in `docs/superpowers/specs/2026-12-02-sap-sj-pj-pull-design.md` and are built in the `SAPB1-EIS-API` repository, not here.
 
 Every pull is audited as `SAP_PULL`. The record holds the user, report, period, connection name and document counts, and contains no taxpayer data. A pull is all-or-nothing: if any source fails, nothing is loaded.
 

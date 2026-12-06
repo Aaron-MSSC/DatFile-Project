@@ -5,6 +5,7 @@ import { createAuthStore, SESSION_TTL_MS } from "./auth.ts";
 import type { AuthStore, PublicUser, StatusError } from "./auth.ts";
 import { createAuditStore } from "./audit.ts";
 import type { AuditStore } from "./audit.ts";
+import { isJournalReport } from "../shared/sap-journals.ts";
 import { ConnectorError, createSapConnector, loadConnectorConfig } from "./sap-connector.ts";
 import type { ConnectorConfig, SapConnector } from "./sap-connector.ts";
 import { createEntityStore } from "./entities.ts";
@@ -379,7 +380,24 @@ async function handleApiRequest(
     return;
   }
 
-  // 15. Manual, operator-initiated SAP Business One withholding-tax pull
+  // 14b. SAP branches for the SJ/PJ branch picker (business-place names only, no taxpayer data)
+  if (pathname === "/api/connectors/sap/branches" && request.method === "GET") {
+    requireAuth(request, store, ["admin", "standard"]);
+    try {
+      if (!sap?.connector) {
+        throw new ConnectorError("config", "The SAP Business One connection is not configured.", 503);
+      }
+      sendJson(response, 200, await sap.connector.listJournalBranches());
+    } catch (error) {
+      if (!(error instanceof ConnectorError)) {
+        throw error;
+      }
+      sendJson(response, error.statusCode, { error: error.message, kind: error.kind });
+    }
+    return;
+  }
+
+  // 15. Manual, operator-initiated SAP Business One pull (withholding reports, SJ, PJ)
   if (pathname === "/api/connectors/sap/pull" && request.method === "POST") {
     const user = requireAuth(request, store, ["admin", "standard"]);
     if (!String(request.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
@@ -389,15 +407,21 @@ async function handleApiRequest(
     const body = await readJsonBody(request);
     const reportType = typeof body.reportType === "string" ? body.reportType.slice(0, 10) : "";
     const period = typeof body.period === "string" ? body.period.slice(0, 7) : "";
+    const journal = isJournalReport(reportType);
+    const sapBranch: unknown = body.sapBranch;
     const connectionName = sap?.config?.connectionName || "SAP Business One";
+    // The SAP branch id is a business-place number, not taxpayer data.
+    const branchDetail = journal ? `; sapBranch=${typeof sapBranch === "number" && Number.isInteger(sapBranch) ? sapBranch : "none"}` : "";
     const auditDetails = (outcome: string) =>
-      `connector=SAPB1; connection=${connectionName}; period=${period}; ${outcome}`;
+      `connector=SAPB1; connection=${connectionName}; period=${period}; ${outcome}${branchDetail}`;
 
     try {
       if (!sap?.connector) {
         throw new ConnectorError("config", "The SAP Business One connection is not configured.", 503);
       }
-      const pull = await sap.connector.pullWithholding({ reportType, period });
+      const pull = journal
+        ? await sap.connector.pullJournal({ reportType, period, sapBranch })
+        : await sap.connector.pullWithholding({ reportType, period });
       const documentCount = pull.listings.reduce((sum, listing) => sum + listing.documents.length, 0);
       const scannedCount = pull.listings.reduce((sum, listing) => sum + (Number(listing.scannedCount) || 0), 0);
       await audit.logEvent({

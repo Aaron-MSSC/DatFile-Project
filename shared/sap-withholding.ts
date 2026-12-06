@@ -1,5 +1,6 @@
 import * as DatConverter from "./converter.ts";
 import type { BuildDatResult } from "./types.ts";
+import { formatCents, lastDay, pad, text, toCents } from "./sap-common.ts";
 
 type PullReport = { direction: string; periodicity: string; sources: string[] };
 
@@ -163,18 +164,6 @@ type SapSource = {
 
   const MAX_ISSUES_PER_DOCUMENT = 10;
 
-  function text(value: unknown): string {
-    return value === null || value === undefined ? "" : String(value).trim();
-  }
-
-  function pad(value: number): string {
-    return String(value).padStart(2, "0");
-  }
-
-  function lastDay(year: number, month: number): number {
-    return new Date(Date.UTC(year, month, 0)).getUTCDate();
-  }
-
   /**
    * Date range and SAP sources for a report and a selected YYYY-MM period.
    * Quarters follow the calendar year; a different fiscal calendar is not
@@ -224,20 +213,6 @@ type SapSource = {
     const label = OBJECT_LABELS[identity.objectType as string] || identity.objectType || "Document";
     const docNum = identity.docNum ?? item?.document?.DocNum;
     return `${label} ${docNum ?? "?"} (DocEntry ${identity.docEntry})`;
-  }
-
-  // Exact cents for a decimal SAP amount, or null when it is not numeric.
-  function toCents(value: unknown): number | null {
-    if (value === null || value === undefined || value === "") return null;
-    const number = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(number)) return null;
-    return Math.sign(number) * Math.round((Math.abs(number) + Number.EPSILON) * 100);
-  }
-
-  function formatCents(cents: number): string {
-    const sign = cents < 0 ? "-" : "";
-    const absolute = Math.abs(cents);
-    return `${sign}${Math.floor(absolute / 100)}.${pad(absolute % 100)}`;
   }
 
   function codeIndex(codes: SapCode[] | undefined): Map<string, SapCode> {
@@ -566,6 +541,7 @@ export {
   MAPPING_PROFILES,
   PULL_REPORTS,
   documentKey,
+  documentLabel,
   findProfile,
   pullPlan,
   reconcileDat,

@@ -6,6 +6,7 @@
  * and calls the integration service over HTTPS. Credentials come only from
  * environment variables; secrets and taxpayer data are never logged.
  */
+import { journalPullPlan } from "../shared/sap-journals.ts";
 import { pullPlan } from "../shared/sap-withholding.ts";
 
 const DEFAULT_SCOPE = "documents.read";
@@ -38,6 +39,8 @@ type PullPlanOk = Extract<ReturnType<typeof pullPlan>, { sources: string[] }>;
 // Parsed JSON from the integration service. Shapes are checked in
 // pullWithholding before use; leaf values stay unknown.
 type SapCodesResponse = { codes: unknown[]; companyDB?: string };
+type JournalTaxCodesResponse = { codes: unknown[]; companyDB?: string };
+type JournalBranchesResponse = { branches: unknown[]; companyDB?: string };
 type SapListingResponse = {
   source: string;
   objectType?: unknown;
@@ -323,6 +326,7 @@ function createSapConnector(config: ConnectorConfig, { fetchImpl = globalThis.fe
     });
 
     return {
+      kind: "withholding" as const,
       connection: { name: config.connectionName, companyDB: listings[0]?.companyDB || codes.companyDB || "" },
       reportType,
       period,
@@ -343,7 +347,70 @@ function createSapConnector(config: ConnectorConfig, { fetchImpl = globalThis.fe
     };
   }
 
-  return { getToken, listCodes, listDocuments, pullWithholding };
+  function listJournalDocuments(source: string, from: string, to: string, branch: number | null): Promise<SapListingResponse> {
+    const query = new URLSearchParams({ source, from, to });
+    if (branch !== null) query.set("branch", String(branch));
+    return getJson(`api/v2/journals/documents?${query}`);
+  }
+
+  function listJournalBranches(): Promise<JournalBranchesResponse> {
+    return getJson("api/v2/journals/branches");
+  }
+
+  function listJournalTaxCodes(): Promise<JournalTaxCodesResponse> {
+    return getJson("api/v2/journals/tax-codes");
+  }
+
+  /**
+   * Pulls the invoices of one month and SAP branch for SJ/PJ, plus the VAT
+   * group list. Any failure rejects the whole pull, so no partial data is returned.
+   */
+  async function pullJournal({ reportType, period, sapBranch }: { reportType?: string; period?: unknown; sapBranch?: unknown }) {
+    assertConfigured();
+    // Cast: journalPullPlan returns the failure shape ({ errors } only) solely when errors is non-empty, handled just below.
+    const plan = journalPullPlan(reportType, period, sapBranch) as Extract<ReturnType<typeof journalPullPlan>, { sources: string[] }>;
+    if (plan.errors.length) {
+      throw new ConnectorError("request", plan.errors.join(" "), 400);
+    }
+
+    const [taxCodes, ...listings] = await Promise.all([
+      listJournalTaxCodes(),
+      ...plan.sources.map((source) => listJournalDocuments(source, plan.from, plan.to, plan.branch))
+    ]);
+
+    if (!taxCodes || !Array.isArray(taxCodes.codes)) {
+      throw new ConnectorError("response", "The VAT group list has an unexpected format.", 502);
+    }
+    listings.forEach((listing, index) => {
+      if (!listing || listing.source !== plan.sources[index] || !Array.isArray(listing.documents)) {
+        throw new ConnectorError("response", `The ${plan.sources[index]} listing has an unexpected format.`, 502);
+      }
+    });
+
+    return {
+      kind: "journal" as const,
+      connection: { name: config.connectionName, companyDB: listings[0]?.companyDB || taxCodes.companyDB || "" },
+      reportType: plan.reportType,
+      period: plan.period,
+      branch: plan.branch,
+      from: plan.from,
+      to: plan.to,
+      pulledAtUtc: new Date(now()).toISOString(),
+      taxCodes: taxCodes.codes,
+      listings: listings.map((listing) => ({
+        source: listing.source,
+        objectType: listing.objectType,
+        direction: listing.direction,
+        from: listing.from,
+        to: listing.to,
+        scannedCount: listing.scannedCount,
+        documentCount: listing.documentCount,
+        documents: listing.documents
+      }))
+    };
+  }
+
+  return { getToken, listCodes, listDocuments, pullWithholding, listJournalDocuments, listJournalBranches, listJournalTaxCodes, pullJournal };
 }
 
 export { ConnectorError, createSapConnector, loadConnectorConfig };

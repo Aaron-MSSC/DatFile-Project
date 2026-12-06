@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "1.0",
+  "companyDB": "TEST_COMPANY",
+  "source": "sales-invoices",
+  "objectType": "Invoice",
+  "direction": "sales",
+  "from": "2026-01-01",
+  "to": "2026-01-31",
+  "branch": 2,
+  "extractedAtUtc": "\u003Ctime\u003E",
+  "scannedCount": 2,
+  "documentCount": 2,
+  "documents": [
+    {
+      "sourceIdentity": {
+        "companyDB": "TEST_COMPANY",
+        "objectType": "Invoice",
+        "docEntry": 101,
+        "docNum": 5001,
+        "series": 3,
+        "branchId": 2
+      },
+      "sourceHash": "b3daa030c2c2c6c2ca48d595e206c253e82878eb955d47ae901dac4b7601645c",
+      "document": {
+        "DocNum": 5001,
+        "Series": 3,
+        "DocDate": "2026-01-15",
+        "TaxDate": "2026-01-15",
+        "CardCode": "C-TEST-1",
+        "CardName": "Example Customer Inc",
+        "FederalTaxID": "000-000-001-0000",
+        "NumAtCard": "PO-77",
+        "Address": "1 Example St",
+        "Comments": "contract sample",
+        "BPL_IDAssignedToInvoice": 2,
+        "DocCurrency": "PHP",
+        "DocRate": 1.0,
+        "Cancelled": "tNO",
+        "CancelStatus": "csNo",
+        "DocumentStatus": "bost_Close",
+        "DocTotal": 1732.00,
+        "VatSum": 132.00,
+        "TotalDiscount": 0,
+        "DiscountPercent": 0,
+        "WTAmount": 0,
+        "RoundingDiffAmount": 0,
+        "DownPaymentAmount": 0,
+        "DownPaymentAmountVat": 0,
+        "DocumentLines": [
+          {
+            "LineNum": 0,
+            "ItemCode": "A1",
+            "ItemDescription": "Vatable item",
+            "VatGroup": "OVAT",
+            "LineTotal": 1000.00,
+            "TaxTotal": 120.00
+          },
+          {
+            "LineNum": 1,
+            "ItemCode": "A2",
+            "ItemDescription": "Exempt item",
+            "VatGroup": "OVATE",
+            "LineTotal": 200.00,
+            "TaxTotal": 0
+          },
+          {
+            "LineNum": 2,
+            "ItemCode": "A3",
+            "ItemDescription": "Zero-rated item",
+            "VatGroup": "OVATZ",
+            "LineTotal": 300.00,
+            "TaxTotal": 0
+          }
+        ],
+        "DocumentAdditionalExpenses": [
+          {
+            "ExpenseCode": 1,
+            "VatGroup": "OVAT",
+            "LineTotal": 100.00,
+            "TaxSum": 12.00
+          }
+        ]
+      }
+    },
+    {
+      "sourceIdentity": {
+        "companyDB": "TEST_COMPANY",
+        "objectType": "Invoice",
+        "docEntry": 102,
+        "docNum": 5002,
+        "series": 3,
+        "branchId": 2
+      },
+      "sourceHash": "4b9d64fd9fe3d12509aa97b9158ace451a4acde241859bc63b1dc174252aa3ab",
+      "document": {
+        "DocNum": 5002,
+        "Series": 3,
+        "DocDate": "2026-01-20",
+        "TaxDate": "2026-01-20",
+        "CardCode": "C-TEST-2",
+        "CardName": "Second Customer Corp",
+        "FederalTaxID": "000-000-002-0000",
+        "NumAtCard": null,
+        "Address": null,
+        "Comments": null,
+        "BPL_IDAssignedToInvoice": 2,
+        "DocCurrency": "PHP",
+        "DocRate": 1.0,
+        "Cancelled": "tYES",
+        "CancelStatus": "csCancellation",
+        "DocumentStatus": "bost_Close",
+        "DocTotal": 560.00,
+        "VatSum": 60.00,
+        "TotalDiscount": 0,
+        "DiscountPercent": 0,
+        "WTAmount": 0,
+        "RoundingDiffAmount": 0,
+        "DownPaymentAmount": 500.00,
+        "DownPaymentAmountVat": 60.00,
+        "DocumentLines": [
+          {
+            "LineNum": 0,
+            "ItemCode": "B1",
+            "ItemDescription": "Down payment drawn",
+            "VatGroup": "OVAT",
+            "LineTotal": 500.00,
+            "TaxTotal": 60.00
+          }
+        ],
+        "DocumentAdditionalExpenses": []
+      }
+    }
+  ]
+}

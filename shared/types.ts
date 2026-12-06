@@ -44,6 +44,10 @@ export type BuildDatResult = {
   totalDebit?: string;
   totalCredit?: string;
   totalAmount?: string;
+  totalGross?: string;
+  totalTaxBase?: string;
+  totalVatExempt?: string;
+  totalVatZero?: string;
   totalDiscount?: string;
   totalVat?: string;
   totalWithholding?: string;
