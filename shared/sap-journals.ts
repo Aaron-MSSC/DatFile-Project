@@ -371,9 +371,12 @@ function toSource(
       }
       if (vat !== null && docTotal !== null) {
         const expected = lineSum - discount + vat + rounding - downPayment - downPaymentVat;
-        if (Math.abs(expected - (docTotal + withholding)) > 1) {
+        // Withholding is not part of the SJ/PJ amounts. SAP deducts WTAmount from DocTotal on
+        // purchase invoices and on some sales invoices, but not on others (seen on a real database),
+        // so either total reconciles; any other difference still blocks.
+        if (Math.abs(expected - docTotal) > 1 && Math.abs(expected - (docTotal + withholding)) > 1) {
           issue(
-            `does not reconcile: lines ${formatCents(lineSum)} − discount ${formatCents(discount)} + VAT ${formatCents(vat)} + rounding ${formatCents(rounding)} gives ${formatCents(expected)}, but DocTotal + WTAmount is ${formatCents(docTotal + withholding)}. The SJ/PJ derivation does not describe this document.`
+            `does not reconcile: lines ${formatCents(lineSum)} − discount ${formatCents(discount)} + VAT ${formatCents(vat)} + rounding ${formatCents(rounding)} gives ${formatCents(expected)}, but DocTotal is ${formatCents(docTotal)}${withholding ? ` (${formatCents(docTotal + withholding)} with WTAmount added back)` : ""}. The SJ/PJ derivation does not describe this document.`
           );
         }
         if (taxKnown && taxSum !== vat) {

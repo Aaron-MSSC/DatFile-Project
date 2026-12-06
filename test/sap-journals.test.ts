@@ -169,6 +169,19 @@ test("freight, rounding and discount reconcile", () => {
   assert.equal(s.rows[0]?.[12], "1188.00");
 });
 
+// Seen on a real SAP database: purchase invoices always deduct withholding from DocTotal, but
+// some sales invoices carry a WTAmount that DocTotal does not deduct. Withholding is not part of
+// the SJ/PJ derivation, so both forms reconcile; a difference of any other size still blocks.
+test("DocTotal may or may not deduct the withholding tax", () => {
+  const deducted = sj(pullOf([invoice(1, { WTAmount: 20, DocTotal: 1600 })]));
+  assert.deepEqual(deducted.errors, [], "DocTotal = lines + VAT - WTAmount");
+  const notDeducted = sj(pullOf([invoice(1, { WTAmount: 20, DocTotal: 1620 })]));
+  assert.deepEqual(notDeducted.errors, [], "DocTotal = lines + VAT");
+  assert.equal(notDeducted.rows[0]?.[12], "1620.00", "gross is lines + VAT either way");
+  const wrong = sj(pullOf([invoice(1, { WTAmount: 20, DocTotal: 1500 })]));
+  assert.match(wrong.errors.join("\n"), /AR Invoice 101.*DocTotal/);
+});
+
 test("inconsistent DocTotal blocks the document", () => {
   const s = sj(pullOf([invoice(1, { DocTotal: 1700 })]));
   assert.match(s.errors.join("\n"), /AR Invoice 101.*DocTotal/);
